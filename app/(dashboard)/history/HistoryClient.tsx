@@ -7,7 +7,7 @@ import { Message } from "@/types/database";
 import { AxPanel, AxHeader, Pagination, StatusPill, AppAvatar } from "@/components/analytics/AnalyticsView";
 import { emptyTotals, fmtNum, formatPakistanDate } from "@/lib/analytics";
 
-const COLS = ["sent", "delivered", "shown", "opened", "dismissed"] as const;
+const COLS = ["sent", "failed"] as const;
 
 function Apps({ apps }: { apps?: Message["apps"] }) {
   if (!apps?.length) return <span className="text-xs text-ax-soft">—</span>;
@@ -73,7 +73,7 @@ export function HistoryClient() {
             <tr className="border-y border-ax-line bg-ax-canvas text-xs text-ax-soft">
               <th className="px-5 py-2.5 font-medium sm:pl-6">Campaign</th>
               <th className="px-3 py-2.5 font-medium">Apps</th>
-              {COLS.map((c) => <th key={c} className="px-3 py-2.5 text-right font-medium capitalize">{c}</th>)}
+              {COLS.map((c) => <th key={c} className="px-3 py-2.5 text-right font-medium capitalize">{c === "sent" ? "Accepted" : "Failed"}</th>)}
               <th className="px-3 py-2.5 font-medium">Status</th>
               <th className="px-5 py-2.5 font-medium sm:pr-6">When</th>
             </tr>
@@ -95,8 +95,8 @@ export function HistoryClient() {
                 </tr>
               );
             })}
-            {!loading && rows.length === 0 && <tr><td colSpan={9} className="px-6 py-16 text-center text-sm text-ax-muted">Nothing sent yet. Your broadcast history will show up here once you send or schedule a message.</td></tr>}
-            {loading && rows.length === 0 && <tr><td colSpan={9} className="px-6 py-16 text-center text-sm text-ax-soft">Loading…</td></tr>}
+            {!loading && rows.length === 0 && <tr><td colSpan={6} className="px-6 py-16 text-center text-sm text-ax-muted">Nothing sent yet. Your broadcast history will show up here once you send or schedule a message.</td></tr>}
+            {loading && rows.length === 0 && <tr><td colSpan={6} className="px-6 py-16 text-center text-sm text-ax-soft">Loading…</td></tr>}
           </tbody>
         </table>
       </div>

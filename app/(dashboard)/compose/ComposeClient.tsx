@@ -238,6 +238,7 @@ export function ComposeClient() {
   }
 
   async function handleSubmit(action: "send_now" | "schedule") {
+    if (submitting !== null) return;
     setSubmitting(action);
     setError(null);
     setSuccessMessage(null);
@@ -317,6 +318,7 @@ export function ComposeClient() {
           </button>
         </div>
 
+        {submitting === "send_now" && <div className="fcm-send-state" role="status" aria-live="polite"><span className="fcm-send-orbit"><Radio size={22}/></span><div className="flex-1"><strong>Sending notification</strong><p>Waiting for Firebase to respond. Do not resend.</p><div className="fcm-send-track"><span/></div></div></div>}
         <div className="compose-form-stack">
           <Card className="space-y-6 p-6">
             <div>
@@ -408,7 +410,7 @@ export function ComposeClient() {
         </div>
 
         <div className="schedule-actions compose-actions">
-          {scheduleEnabled ? <><button type="button" className="schedule-cancel-button" disabled={submitting !== null} onClick={() => setScheduleEnabled(false)}>Cancel</button><Button className="flex-1" disabled={!canSubmit || submitting !== null} onClick={() => handleSubmit("schedule")}><Calendar size={15} /> {submitting === "schedule" ? "Scheduling..." : "Schedule FCM"}</Button></> : <Button className="w-full" disabled={!canSubmit || submitting !== null} onClick={() => handleSubmit("send_now")}><Radio size={15} /> {submitting === "send_now" ? "Sending..." : "Send Now"}</Button>}
+          {scheduleEnabled ? <><button type="button" className="schedule-cancel-button" disabled={submitting !== null} onClick={() => setScheduleEnabled(false)}>Cancel</button><Button className="flex-1" disabled={!canSubmit || submitting !== null} onClick={() => handleSubmit("schedule")}><Calendar size={15} /> {submitting === "schedule" ? "Scheduling..." : "Schedule FCM"}</Button></> : <Button className="w-full" disabled={!canSubmit || submitting !== null} onClick={() => handleSubmit("send_now")}><Radio size={15} className={submitting === "send_now" ? "fcm-send-icon" : ""} /> {submitting === "send_now" ? "Sending..." : "Send Now"}</Button>}
         </div>
 
         {error && <p className="text-xs text-danger">{error}</p>}

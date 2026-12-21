@@ -2154,3 +2154,17 @@ html[data-theme="light"] .schedule-cancel-button:hover {
   background: rgb(var(--theme-surface) / 1);
   border-color: rgb(var(--theme-border) / 1);
 }
+
+/* FCM interaction refresh */
+.fcm-stat, .sidebar-nav-item, .analytics-panel button, .compose-form-stack button { transition: transform .18s ease, box-shadow .18s ease, background-color .18s ease, border-color .18s ease; }
+@media (hover:hover) { .fcm-stat:hover { transform:translateY(-3px); box-shadow:0 12px 28px #183c7020; border-color:#8caef2; } .sidebar-nav-item:hover, .compose-form-stack button:not(:disabled):hover { transform:translateY(-1px); } .analytics-panel tbody tr:hover { background:#f1f5fc; } }
+button:focus-visible, a:focus-visible, input:focus-visible, select:focus-visible, textarea:focus-visible { outline:2px solid #548cff; outline-offset:3px; }
+.fcm-send-state { display:flex; align-items:center; gap:16px; padding:18px; border:1px solid #548cff70; border-radius:16px; background:#548cff12; color:inherit; }
+.fcm-send-state p { font-size:12px; opacity:.8; margin:4px 0 12px; }
+.fcm-send-orbit { display:grid; place-items:center; width:48px; height:48px; border-radius:50%; background:#548cff25; color:#548cff; animation:fcm-pulse 1.4s ease-in-out infinite; }
+.fcm-send-track { height:5px; border-radius:8px; background:#548cff25; overflow:hidden; }
+.fcm-send-track span { display:block; height:100%; width:35%; background:#548cff; border-radius:8px; animation:fcm-slide 1.3s ease-in-out infinite; }
+.fcm-send-icon { animation:fcm-pulse 1.4s ease-in-out infinite; }
+@keyframes fcm-slide { from { transform:translateX(-100%); } to { transform:translateX(300%); } }
+@keyframes fcm-pulse { 50% { transform:scale(1.12); opacity:.65; } }
+@media(prefers-reduced-motion:reduce) { .fcm-send-orbit,.fcm-send-track span,.fcm-send-icon { animation:none; } .fcm-stat,.sidebar-nav-item,.compose-form-stack button { transition:none; } }

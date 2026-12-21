@@ -2,8 +2,8 @@
 
 import Link from "next/link";
 import { useEffect, useState, type ReactNode } from "react";
-import { ArrowLeft, Send, CheckCircle2, Eye, MousePointerClick, BellOff } from "lucide-react";
-import { type AppRow, type Totals, fmtNum, fmtPct, rates, timeAgo } from "@/lib/analytics";
+import { ArrowLeft, Send, BellOff } from "lucide-react";
+import { type AppRow, type Totals, fmtNum, fmtPct, timeAgo } from "@/lib/analytics";
 
 /* ------------------------------------------------------------------ shell */
 
@@ -52,18 +52,15 @@ export function AxHeader({ title, backHref, lastFetched, actions }: { title: str
 /* ----------------------------------------------------------------- pieces */
 
 const STATS = [
-  { key: "sent", label: "Sent", icon: Send, chip: "bg-ax-blueSoft text-ax-blue" },
-  { key: "delivered", label: "Delivered", icon: CheckCircle2, chip: "bg-ax-greenSoft text-ax-green" },
-  { key: "shown", label: "Shown", icon: Eye, chip: "bg-ax-purpleSoft text-ax-purple" },
-  { key: "opened", label: "Opened", icon: MousePointerClick, chip: "bg-ax-orangeSoft text-ax-orange" },
-  { key: "dismissed", label: "Dismissed", icon: BellOff, chip: "bg-ax-redSoft text-ax-red" },
+  { key: "sent", label: "FCM accepted", icon: Send, chip: "bg-ax-greenSoft text-ax-green" },
+  { key: "failed", label: "Failed requests", icon: BellOff, chip: "bg-ax-redSoft text-ax-red" },
 ] as const;
 
 function StatCards({ totals, loading }: { totals: Totals; loading: boolean }) {
   return (
-    <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-5">
+    <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
       {STATS.map(({ key, label, icon: Icon, chip }) => (
-        <div key={key} className="rounded-xl border border-ax-line bg-white p-4 shadow-[0_1px_2px_rgba(15,27,61,.04)]">
+        <div key={key} className="fcm-stat rounded-xl border border-ax-line bg-white p-4 shadow-[0_1px_2px_rgba(15,27,61,.04)]">
           <span className={`flex h-10 w-10 items-center justify-center rounded-full ${chip}`}><Icon size={18} strokeWidth={2.2} /></span>
           <p className="mt-3 text-[26px] font-semibold leading-none tracking-tight text-ax-navy tabular-nums">{loading ? "—" : fmtNum(totals[key])}</p>
           <p className="mt-1.5 text-sm text-ax-muted">{label}</p>
@@ -73,36 +70,15 @@ function StatCards({ totals, loading }: { totals: Totals; loading: boolean }) {
   );
 }
 
-const ARROW = 16;
-const clipFirst = `polygon(0 0,calc(100% - ${ARROW}px) 0,100% 50%,calc(100% - ${ARROW}px) 100%,0 100%)`;
-const clipMid = `polygon(0 0,calc(100% - ${ARROW}px) 0,100% 50%,calc(100% - ${ARROW}px) 100%,0 100%,${ARROW}px 50%)`;
-const clipLast = `polygon(0 0,100% 0,100% 100%,0 100%,${ARROW}px 50%)`;
-
 function Funnel({ totals, loading }: { totals: Totals; loading: boolean }) {
-  const r = rates(totals);
-  const value = (n: number) => (loading ? "—" : fmtNum(n));
-  const rate = (v: number | null) => (loading ? "—" : fmtPct(v));
-  const rateCls = "flex flex-[0.8] flex-col justify-center bg-[#f1f5fc] py-3 pl-9 pr-7 text-ax-navy -ml-3";
-  return (
-    <div>
-      <div className="overflow-x-auto">
-        <div className="flex min-w-[640px] text-white">
-          <div className="flex flex-[1.2] flex-col justify-center rounded-l-xl bg-gradient-to-r from-[#2f6df6] to-[#3b9bff] py-3 pl-5 pr-8" style={{ clipPath: clipFirst }}>
-            <span className="text-[22px] font-semibold leading-tight tabular-nums">{value(totals.sent)}</span><span className="text-[13px] opacity-90">Sent</span>
-          </div>
-          <div className={rateCls} style={{ clipPath: clipMid }}><span className="text-[17px] font-semibold leading-tight tabular-nums">{rate(r.delivery)}</span><span className="text-xs text-ax-muted">Delivery Rate</span></div>
-          <div className="-ml-3 flex flex-[1.2] flex-col justify-center bg-gradient-to-r from-[#16b364] to-[#34d399] py-3 pl-9 pr-8" style={{ clipPath: clipMid }}>
-            <span className="text-[22px] font-semibold leading-tight tabular-nums">{value(totals.delivered)}</span><span className="text-[13px] opacity-90">Delivered</span>
-          </div>
-          <div className={rateCls} style={{ clipPath: clipMid }}><span className="text-[17px] font-semibold leading-tight tabular-nums">{rate(r.show)}</span><span className="text-xs text-ax-muted">Show Rate</span></div>
-          <div className="-ml-3 flex flex-[1.2] flex-col justify-center rounded-r-xl bg-gradient-to-r from-[#7c5cf5] to-[#9b8cff] py-3 pl-9 pr-5" style={{ clipPath: clipLast }}>
-            <span className="text-[22px] font-semibold leading-tight tabular-nums">{value(totals.shown)}</span><span className="text-[13px] opacity-90">Shown</span>
-          </div>
-        </div>
-      </div>
-      <p className="mt-2 text-[11px] leading-4 text-ax-soft">Sent = apps accepted by FCM. Delivered, Shown, Opened and Dismissed are reported live by your Android apps.</p>
-    </div>
-  );
+  const total = totals.sent + totals.failed;
+  const rate = total ? totals.sent / total * 100 : null;
+  return <div className="rounded-xl border border-ax-line p-4">
+    <div className="flex justify-between gap-3 text-sm font-semibold"><span>FCM acceptance rate</span><span>{loading ? "—" : fmtPct(rate)}</span></div>
+    <div className="mt-3 flex h-3 overflow-hidden rounded-full bg-ax-canvas" role="img" aria-label={`Acceptance rate ${fmtPct(rate)}`}>
+      {rate !== null && !loading && <><div className="bg-ax-green transition-all duration-500" style={{width: `${rate}%`}}/><div className="bg-ax-red" style={{width: `${100-rate}%`}}/></>}
+    </div><p className="mt-3 text-xs text-ax-muted">Counts app-target requests, not devices. Acceptance does not confirm device delivery. Pending requests are excluded.</p>
+  </div>;
 }
 
 export function AppAvatar({ name, icon, size = 28 }: { name: string; icon: string | null; size?: number }) {
@@ -113,7 +89,7 @@ export function AppAvatar({ name, icon, size = 28 }: { name: string; icon: strin
 }
 
 function PerformanceTable({ apps, loading }: { apps: AppRow[]; loading: boolean }) {
-  const cols: Array<keyof Totals> = ["sent", "delivered", "shown", "opened", "dismissed"];
+  const cols: Array<keyof Totals> = ["sent", "failed"];
   return (
     <div className="min-w-0 rounded-xl border border-ax-line bg-white shadow-[0_1px_2px_rgba(15,27,61,.04)]">
       <h3 className="px-4 pb-1 pt-4 text-sm font-semibold text-ax-navy">Performance by App</h3>
@@ -122,7 +98,7 @@ function PerformanceTable({ apps, loading }: { apps: AppRow[]; loading: boolean 
           <thead>
             <tr className="text-xs text-ax-soft">
               <th className="px-4 py-2.5 text-left font-medium">App</th>
-              {cols.map((c) => <th key={c} className="px-3 py-2.5 text-right font-medium capitalize">{c}</th>)}
+              {cols.map((c) => <th key={c} className="px-3 py-2.5 text-right font-medium capitalize">{c === "sent" ? "Accepted" : "Failed"}</th>)}
             </tr>
           </thead>
           <tbody>
@@ -132,38 +108,9 @@ function PerformanceTable({ apps, loading }: { apps: AppRow[]; loading: boolean 
                 {cols.map((c) => <td key={c} className="px-3 py-3 text-right tabular-nums text-ax-ink">{fmtNum(a[c])}</td>)}
               </tr>
             ))}
-            {!apps.length && <tr className="border-t border-ax-line"><td colSpan={6} className="px-4 py-8 text-center text-sm text-ax-soft">{loading ? "Loading…" : "No app activity yet."}</td></tr>}
+            {!apps.length && <tr className="border-t border-ax-line"><td colSpan={3} className="px-4 py-8 text-center text-sm text-ax-soft">{loading ? "Loading…" : "No app activity yet."}</td></tr>}
           </tbody>
         </table>
-      </div>
-    </div>
-  );
-}
-
-function OpenDonut({ totals }: { totals: Totals }) {
-  const r = rates(totals);
-  const R = 52, C = 2 * Math.PI * R;
-  const base = Math.max(totals.shown, totals.opened + totals.dismissed);
-  const has = base > 0;
-  const openLen = has ? C * (totals.opened / base) : 0;
-  const disLen = has ? C * (totals.dismissed / base) : 0;
-  const share = (n: number) => (has ? fmtPct((n / base) * 100) : "—");
-  return (
-    <div className="rounded-xl border border-ax-line bg-white p-4 shadow-[0_1px_2px_rgba(15,27,61,.04)]">
-      <h3 className="text-sm font-semibold text-ax-navy">Open Rate</h3>
-      <div className="mt-3 flex items-center justify-center gap-5">
-        <div className="relative h-[136px] w-[136px] shrink-0">
-          <svg viewBox="0 0 136 136" className="h-full w-full -rotate-90" aria-hidden="true">
-            <circle cx="68" cy="68" r={R} fill="none" stroke="#eef2fa" strokeWidth="16" />
-            {has && <circle cx="68" cy="68" r={R} fill="none" stroke="#ef4466" strokeWidth="16" strokeDasharray={`${disLen} ${C - disLen}`} strokeDashoffset={-openLen} />}
-            {has && <circle cx="68" cy="68" r={R} fill="none" stroke="#16b364" strokeWidth="16" strokeDasharray={`${openLen} ${C - openLen}`} />}
-          </svg>
-          <div className="absolute inset-0 flex flex-col items-center justify-center"><span className="text-xl font-semibold text-ax-navy tabular-nums">{fmtPct(r.open)}</span><span className="text-[11px] text-ax-muted">Open Rate</span></div>
-        </div>
-        <ul className="space-y-3 text-sm">
-          <li><span className="flex items-center gap-2 font-medium text-ax-ink"><i className="h-2 w-2 rounded-full bg-ax-green" />Opened</span><span className="ml-4 text-xs text-ax-muted">{share(totals.opened)}</span></li>
-          <li><span className="flex items-center gap-2 font-medium text-ax-ink"><i className="h-2 w-2 rounded-full bg-ax-red" />Dismissed</span><span className="ml-4 text-xs text-ax-muted">{share(totals.dismissed)}</span></li>
-        </ul>
       </div>
     </div>
   );
@@ -182,7 +129,7 @@ export function AnalyticsView({ heading, subheading, aside, totals, apps, loadin
       </div>
       <div className="mt-5"><StatCards totals={totals} loading={loading} /></div>
       <div className="mt-5"><Funnel totals={totals} loading={loading} /></div>
-      <div className="mt-5 grid gap-4 lg:grid-cols-[minmax(0,1fr)_320px]"><PerformanceTable apps={apps} loading={loading} /><OpenDonut totals={totals} /></div>
+      <div className="mt-5 grid gap-4"><PerformanceTable apps={apps} loading={loading} /></div>
       {children}
     </div>
   );

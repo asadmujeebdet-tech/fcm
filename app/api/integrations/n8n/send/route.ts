@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from "next/server";
-import { timingSafeEqual } from "crypto";
 import { z } from "zod";
 import { query, withTransaction } from "@/lib/db";
 import { getConfiguredOwnerId } from "@/lib/current-user";
@@ -20,22 +19,7 @@ const schema = z.object({
   scheduledAt: z.string().datetime({ offset: true }).optional(),
 });
 
-function isValidApiKey(request: NextRequest): boolean {
-  const configured = process.env.N8N_API_KEY;
-  const provided = request.headers.get("authorization")?.replace(/^Bearer\s+/i, "").trim();
-
-  if (!configured || !provided) return false;
-
-  const expected = Buffer.from(configured);
-  const actual = Buffer.from(provided);
-  return expected.length === actual.length && timingSafeEqual(expected, actual);
-}
-
 export async function POST(request: NextRequest) {
-  if (!isValidApiKey(request)) {
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
-  }
-
   const parsed = schema.safeParse(await request.json().catch(() => null));
   if (!parsed.success) {
     return NextResponse.json(
