@@ -177,7 +177,7 @@ export function AppsClient() {
             <div className="flex items-start justify-between gap-4">
               <div>
                 <h2 className="text-sm font-semibold text-white">Delete app?</h2>
-                <p className="mt-2 text-xs leading-5 text-ink2">Remove <span className="font-medium text-white">"{deleteApp.name}"</span>? This action cannot be undone.</p>
+                <p className="mt-2 text-xs leading-5 text-ink2">Remove <span className="font-medium text-white">"{deleteApp.name}"</span>? Existing campaign results will remain. Pending sends to this app will fail.</p>
               </div>
               <button type="button" onClick={() => setDeleteApp(null)} className="text-ink2 transition hover:text-white" aria-label="Close delete confirmation"><X size={16} /></button>
             </div>

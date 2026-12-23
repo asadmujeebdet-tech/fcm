@@ -33,7 +33,7 @@ export async function isValidAuthToken(token?: string | null) {
 
 export async function setAuthCookie() {
   const { cookies } = await import("next/headers");
-  cookies().set({
+  (await cookies()).set({
     name: AUTH_COOKIE,
     value: await createAuthToken(),
     httpOnly: true,
@@ -46,7 +46,7 @@ export async function setAuthCookie() {
 
 export async function clearAuthCookie() {
   const { cookies } = await import("next/headers");
-  cookies().set({
+  (await cookies()).set({
     name: AUTH_COOKIE,
     value: "",
     httpOnly: true,

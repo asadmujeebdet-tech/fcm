@@ -1,496 +1,689 @@
 "use client";
-
 import { useEffect, useMemo, useRef, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { Search, Radio, Calendar, Smartphone, Eye, ChevronDown, ChevronUp, Minus, Upload, X } from "lucide-react";
-import { Card } from "@/components/ui/Card";
-import { Button } from "@/components/ui/Button";
-import { Input, Label, Select, Textarea } from "@/components/ui/Field";
-import { FirebaseAppPublic } from "@/types/database";
+import {
+  Bell,
+  CalendarClock,
+  Send,
+  Upload,
+  Trash2,
+  Smartphone,
+  Bookmark,
+  Check,
+  Wifi,
+  BatteryFull,
+} from "lucide-react";
+import { api } from "@/lib/client";
+import { schedule, type Repeat } from "@/lib/schedule";
+import {
+  payload,
+  bytes,
+  validUrl,
+} from "@/supabase/functions/_shared/notification";
+import type { FirebaseAppPublic as App, MessageTarget } from "@/types/database";
 
-const DEFAULT_PREVIEW_ICON =
-  "https://encrypted-tbn0.gstatic.com/images?q=tbn:ANd9GcS90_MbyAab03ginKOTiuz932RRt0JmH-J7KzSxk65CQ&s=10";
-
-export function ComposeClient() {
+type Draft = { title: string; body: string; image: string; link: string };
+type Template = Draft & { id: string; name: string };
+const blank = { title: "", body: "", image: "", link: "" };
+const zones = [
+  ...new Set(["Asia/Karachi", "UTC", ...Intl.supportedValuesOf("timeZone")]),
+];
+export function ComposeClient({ copy }: { copy?: string }) {
   const router = useRouter();
-  const [apps, setApps] = useState<FirebaseAppPublic[]>([]);
-  const [loadingApps, setLoadingApps] = useState(true);
-  const [inactiveAppCount, setInactiveAppCount] = useState(0);
-  const [appsLoadError, setAppsLoadError] = useState<string | null>(null);
-  const [appSearchOpen, setAppSearchOpen] = useState(false);
-  const [appSearch, setAppSearch] = useState("");
-  const [selectedAppIds, setSelectedAppIds] = useState<Set<string>>(new Set());
-  const appPickerRef = useRef<HTMLDivElement>(null);
-  const scheduleDateRefs = useRef<Record<number, HTMLInputElement | null>>({});
-
-  const [notificationTitle, setNotificationTitle] = useState("");
-  const [notificationBody, setNotificationBody] = useState("");
-  const [notificationImage, setNotificationImage] = useState("");
-  const [previewImageUrl, setPreviewImageUrl] = useState("");
-  const [imageUploading, setImageUploading] = useState(false);
-  const [imageUploadError, setImageUploadError] = useState<string | null>(null);
-  const imageFileInputRef = useRef<HTMLInputElement>(null);
-  const [showLivePreview, setShowLivePreview] = useState(false);
-
-  const [scheduleEnabled, setScheduleEnabled] = useState(false);
-  const [scheduleRepeat, setScheduleRepeat] = useState<"one-time" | "daily" | "weekly" | "monthly">("one-time");
-  const [scheduleDate, setScheduleDate] = useState("");
-  const [scheduleStartDate, setScheduleStartDate] = useState("");
-  const [scheduleEndDate, setScheduleEndDate] = useState("");
-  const [scheduleTime, setScheduleTime] = useState("");
-
-  function buildScheduledTimes() {
-    if (!scheduleEnabled) return [];
-
-    if (scheduleRepeat === "one-time") {
-      if (!scheduleDate || !scheduleTime) return [];
-      return [`${scheduleDate}T${scheduleTime}:00+05:00`];
+  const [apps, setApps] = useState<App[]>([]),
+    [ids, select] = useState<string[]>([]),
+    [search, filter] = useState("");
+  const [draft, write] = useState(blank),
+    [templates, list] = useState<Template[]>([]),
+    [current, choose] = useState(""),
+    [name, rename] = useState("");
+  const [zone, setZone] = useState("Asia/Karachi"),
+    [date, setDate] = useState(""),
+    [end, setEnd] = useState(""),
+    [time, setTime] = useState(""),
+    [repeat, setRepeat] = useState<Repeat>("once"),
+    [later, setLater] = useState(false);
+  const [platform, switchOS] = useState("Android"),
+    [imageError, broken] = useState(""),
+    [token, setToken] = useState(""),
+    [device, pick] = useState("");
+  const [busy, wait] = useState("Loading"),
+    [error, fail] = useState(""),
+    [note, tell] = useState("");
+  const dialog = useRef<HTMLDialogElement>(null),
+    [mode, show] = useState(""),
+    file = useRef<HTMLInputElement>(null);
+  const key = useRef({ data: "", id: "" });
+  useEffect(() => {
+    let live = true;
+    Promise.all([
+      api("/api/apps"),
+      api("/api/templates"),
+      copy ? api("/api/messages/" + encodeURIComponent(copy)) : null,
+    ])
+      .then(([data, saved, previous]) => {
+        if (!live) return;
+        const active: App[] = data.apps.filter((a: App) => a.is_active);
+        setApps(active);
+        list(saved);
+        if (previous) {
+          const m = previous.message;
+          write({
+            title: m.notification_title ?? "",
+            body: m.notification_body ?? "",
+            image: m.notification_image ?? "",
+            link: m.deep_link ?? "",
+          });
+          const selected = active.filter((a) =>
+            previous.targets.some((t: MessageTarget) => t.app_id === a.id),
+          );
+          select(selected.map((a) => a.id));
+          tell(
+            "Copied content and active apps. Review the current topics and choose a new delivery time.",
+          );
+        }
+      })
+      .catch((e) => {
+        if (live) fail(e.message);
+      })
+      .finally(() => {
+        if (live) wait("");
+      });
+    return () => {
+      live = false;
+    };
+  }, [copy]);
+  const chosen = apps.filter((a) => ids.includes(a.id));
+  const filtered = apps.filter((a) =>
+    (a.name + " " + a.topic).toLowerCase().includes(search.toLowerCase()),
+  );
+  const delivery = useMemo(
+    () => schedule(date, time, end, repeat, zone),
+    [date, time, end, repeat, zone],
+  );
+  const length = Math.max(
+    ...(chosen.length ? chosen.map((a) => a.topic) : [""]).map((t) =>
+      bytes(payload(draft, t)),
+    ),
+  );
+  const ready =
+    draft.title.trim() &&
+    draft.body.trim() &&
+    validUrl(draft.image) &&
+    validUrl(draft.link, true) &&
+    !busy;
+  const valid =
+    ready &&
+    ids.length &&
+    chosen.every((a) => a.topic) &&
+    length <= 2048 &&
+    (!later || delivery.times.length);
+  const selected = templates.find((t) => t.id === current);
+  function edit(k: keyof Draft, v: string) {
+    write({ ...draft, [k]: v });
+    tell("");
+    if (k === "image") broken("");
+  }
+  function open(which: string) {
+    show(which);
+    fail("");
+    tell("");
+    rename(selected?.name ?? "");
+    pick(chosen[0]?.id ?? apps[0]?.id ?? "");
+    dialog.current?.showModal();
+  }
+  async function run(label: string, fn: () => Promise<void>) {
+    if (busy) return;
+    wait(label);
+    fail("");
+    tell("");
+    try {
+      await fn();
+    } catch (e) {
+      fail((e as Error).message);
+    } finally {
+      wait("");
     }
-
-    if (!scheduleStartDate || !scheduleEndDate || !scheduleTime) return [];
-
-    const start = new Date(`${scheduleStartDate}T00:00:00`);
-    const end = new Date(`${scheduleEndDate}T00:00:00`);
-    if (Number.isNaN(start.getTime()) || Number.isNaN(end.getTime()) || end < start) return [];
-
-    const dates: string[] = [];
-    const cursor = new Date(start);
-
-    while (cursor <= end && dates.length < 366) {
-      const isDaily = scheduleRepeat === "daily";
-      const isWeekly = scheduleRepeat === "weekly";
-      const isMonthly = scheduleRepeat === "monthly";
-
-      if (
-        isDaily ||
-        (isWeekly && cursor.getDay() === start.getDay()) ||
-        (isMonthly && cursor.getDate() === start.getDate())
-      ) {
-        dates.push(
-          `${cursor.getFullYear()}-${String(cursor.getMonth() + 1).padStart(2, "0")}-${String(cursor.getDate()).padStart(2, "0")}`
+  }
+  async function confirm() {
+    dialog.current?.close();
+    await run(mode, async () => {
+      if (mode === "Save template") {
+        const found = templates.find((t) => t.name === name.trim());
+        if (
+          found &&
+          !window.confirm("Replace the saved template “" + found.name + "”?")
+        )
+          return;
+        const saved = await api("/api/templates", "POST", { name, ...draft });
+        list(await api("/api/templates"));
+        choose(saved.id);
+        tell("Template saved.");
+        return;
+      }
+      if (mode === "Send test") {
+        try {
+          await api("/api/test-device", "POST", {
+            ...draft,
+            token,
+            appId: device,
+          });
+          tell("FCM accepted the device test.");
+        } finally {
+          setToken("");
+        }
+        return;
+      }
+      const request = {
+        appIds: ids,
+        action: later ? "schedule" : "send_now",
+        notificationTitle: draft.title,
+        notificationBody: draft.body,
+        notificationImage: draft.image,
+        deepLink: draft.link,
+        ...(later ? { scheduledAt: delivery.times, timeZone: zone } : {}),
+      };
+      const data = JSON.stringify(request);
+      if (key.current.data !== data)
+        key.current = { id: crypto.randomUUID(), data };
+      try {
+        const response = await api("/api/messages", "POST", {
+          ...request,
+          idempotencyKey: key.current.id,
+        });
+        router.push(later ? "/history" : "/history/" + response.messageId);
+      } catch (e) {
+        throw Error(
+          (e as Error).message + " Check History before sending again.",
         );
       }
-
-      cursor.setDate(cursor.getDate() + 1);
-    }
-
-    if (cursor <= end) return [];
-    return dates.map((date) => `${date}T${scheduleTime}:00+05:00`);
-  }
-
-  const [submitting, setSubmitting] = useState<"send_now" | "schedule" | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const [successMessage, setSuccessMessage] = useState<string | null>(null);
-
-  useEffect(() => {
-    fetch("/api/apps")
-      .then((r) => r.json())
-      .then((data) => {
-        const allApps: FirebaseAppPublic[] = data.apps ?? [];
-        const activeApps = allApps.filter((a) => a.is_active);
-        setApps(activeApps);
-        setInactiveAppCount(allApps.length - activeApps.length);
-      })
-      .catch(() => setAppsLoadError("Could not load apps. Refresh the page."))
-      .finally(() => setLoadingApps(false));
-  }, []);
-
-  useEffect(() => {
-    if (!appSearchOpen) return;
-    function handleOutsideClick(event: MouseEvent) {
-      if (appPickerRef.current && !appPickerRef.current.contains(event.target as Node)) {
-        setAppSearchOpen(false);
-      }
-    }
-    document.addEventListener("mousedown", handleOutsideClick);
-    return () => document.removeEventListener("mousedown", handleOutsideClick);
-  }, [appSearchOpen]);
-
-  useEffect(() => {
-    return () => {
-      if (previewImageUrl.startsWith("blob:")) URL.revokeObjectURL(previewImageUrl);
-    };
-  }, [previewImageUrl]);
-
-  useEffect(() => {
-    if (!showLivePreview) return;
-    const previousOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-    return () => {
-      document.body.style.overflow = previousOverflow;
-    };
-  }, [showLivePreview]);
-
-  const filteredApps = useMemo(
-    () => apps.filter((a) => a.name.toLowerCase().includes(appSearch.toLowerCase())),
-    [apps, appSearch]
-  );
-
-  const selectedApps = useMemo(
-    () => apps.filter((app) => selectedAppIds.has(app.id)),
-    [apps, selectedAppIds]
-  );
-
-  function toggleApp(id: string) {
-    setSelectedAppIds((prev) => {
-      const next = new Set(prev);
-      next.has(id) ? next.delete(id) : next.add(id);
-      return next;
     });
   }
-
-  function toggleAllApps() {
-    setSelectedAppIds((prev) => {
-      if (prev.size === apps.length && apps.length > 0) return new Set();
-      return new Set(apps.map((app) => app.id));
-    });
-  }
-
-  const scheduledPakistanIsoTimes = buildScheduledTimes();
-
-  const payloadSizes = useMemo(() => {
-    const hasMessageContent =
-      notificationTitle.trim().length > 0 ||
-      notificationBody.trim().length > 0 ||
-      notificationImage.trim().length > 0;
-
-    if (!hasMessageContent) return [{ appId: "", appName: "", bytes: 0 }];
-
-    const encoder = new TextEncoder();
-    const appsToMeasure = selectedApps.length
-      ? selectedApps
-      : [{ id: "", name: "", topic: "" } as FirebaseAppPublic];
-
-    return appsToMeasure.map((app) => {
-      const payload = {
-        message: {
-          topic: app.topic?.trim() ?? "",
-          data: {
-            analytics_label: "fcm_0000000000000000",
-            analytics_target_id: "00000000-0000-0000-0000-000000000000",
-          },
-          fcm_options: {
-            analytics_label: "fcm_0000000000000000",
-          },
-          android: {
-            priority: "HIGH",
-          },
-          notification: {
-            title: notificationTitle ?? "",
-            body: notificationBody ?? "",
-            ...(notificationImage.trim() ? { image: notificationImage.trim() } : {}),
-          },
-        },
-      };
-      return {
-        appId: app.id,
-        appName: app.name,
-        bytes: encoder.encode(JSON.stringify(payload)).byteLength,
-      };
-    });
-  }, [selectedApps, notificationTitle, notificationBody, notificationImage]);
-
-  const maxPayloadSize = Math.max(...payloadSizes.map((item) => item.bytes));
-  const payloadTooLarge = maxPayloadSize > 2048;
-
-  const canSubmit =
-    selectedAppIds.size > 0 &&
-    notificationTitle.trim() &&
-    notificationBody.trim() &&
-    !payloadTooLarge &&
-    (!scheduleEnabled || scheduledPakistanIsoTimes.length > 0) &&
-    (!scheduleEnabled ||
-      scheduleRepeat !== "daily" ||
-      (!!scheduleStartDate &&
-        !!scheduleEndDate &&
-        new Date(`${scheduleEndDate}T00:00:00`) >= new Date(`${scheduleStartDate}T00:00:00`)));
-
-
-  async function handleImageUpload(file: File | undefined) {
-    if (!file) return;
-    setImageUploadError(null);
-    if (!["image/jpeg", "image/png", "image/webp"].includes(file.type)) {
-      setImageUploadError("Use JPG, PNG, or WEBP images.");
-      return;
-    }
-    if (file.size > 5 * 1024 * 1024) {
-      setImageUploadError("Image must be 5 MB or smaller.");
-      return;
-    }
-    setImageUploading(true);
-    const localPreviewUrl = URL.createObjectURL(file);
-    setPreviewImageUrl(localPreviewUrl);
-    try {
-      const formData = new FormData();
-      formData.append("file", file);
-      const res = await fetch("/api/uploads/notification-image", { method: "POST", body: formData });
-      const data = await res.json().catch(() => null);
-      if (!res.ok || !data?.url) throw new Error(data?.error ?? "Image upload failed.");
-      // Keep the local blob URL for Live Preview. The uploaded public URL is used for FCM,
-      // while the local preview avoids intermittent CDN/browser image-loading failures.
-      setNotificationImage(data.url);
-    } catch (e) {
-      setImageUploadError(e instanceof Error ? e.message : "Image upload failed.");
-    } finally {
-      setImageUploading(false);
-      if (imageFileInputRef.current) imageFileInputRef.current.value = "";
-    }
-  }
-
-  async function handleSubmit(action: "send_now" | "schedule") {
-    if (submitting !== null) return;
-    setSubmitting(action);
-    setError(null);
-    setSuccessMessage(null);
-
-    const body: Record<string, unknown> = {
-      appIds: Array.from(selectedAppIds),
-      topic: "",
-      format: "notification",
-      action,
-      ...(action === "schedule"
-        ? { scheduledAt: scheduledPakistanIsoTimes }
-        : {}),
-      notificationTitle,
-      notificationBody,
-      notificationImage: notificationImage || undefined,
-    };
-
-    let res: Response;
-    try {
-      res = await fetch("/api/messages", {
+  function upload(image: File) {
+    run("Uploading", async () => {
+      const form = new FormData();
+      form.append("file", image);
+      const r = await fetch("/api/uploads/notification-image", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(body),
+        body: form,
       });
-    } catch {
-      setSubmitting(null);
-      setError("Network error. The broadcast may have been partially sent. Check History before trying again.");
-      return;
-    }
-
-    // A platform timeout returns an HTML error page, not JSON.
-    const data = await res.json().catch(() => null);
-    setSubmitting(null);
-
-    if (!res.ok || !data) {
-      setError(
-        data?.error ??
-          `Server error (HTTP ${res.status}). Some apps may already have received this. Check History before sending again.`
-      );
-      return;
-    }
-
-    if (action === "send_now") {
-      const m = data.message;
-      const failedTargets = (data.targets ?? []).filter((target: { status?: string; error_message?: string | null }) => target.status === "failed");
-      const failedDetails = failedTargets
-        .map((target: { app_name?: string | null; error_message?: string | null }) => `${target.app_name || "Target app"}: ${target.error_message || "Unknown FCM error"}`)
-        .join(" | ");
-      if (m.total_failed > 0) {
-        setSuccessMessage(`${m.total_sent} accepted by FCM, ${m.total_failed} failed.${failedDetails ? ` Error: ${failedDetails}` : ""}`);
-      } else {
-        setSuccessMessage(`${m.total_sent} accepted by FCM, ${m.total_failed} failed. Devices receive it only if they are subscribed to the app's topic.`);
-      }
-    } else if (action === "schedule") {
-      setSuccessMessage("Scheduled.");
-      router.push("/history");
-    }
+      const j = await r.json();
+      if (!r.ok) throw Error(j.error);
+      edit("image", j.url);
+    });
   }
-
+  const os = platform === "Android";
+  const summary = later
+    ? date +
+      " · " +
+      time +
+      " · " +
+      zone +
+      " · " +
+      delivery.times.length +
+      " occurrence(s)"
+    : "Immediately";
   return (
-    <>
-      <div className="space-y-8">
-        <div className="flex items-start justify-between gap-4">
-          <div>
-            <h1 className="text-xl font-semibold text-white">Compose</h1>
-            <p className="mt-1 text-sm text-ink2">Write once, dispatch to every app you select.</p>
-          </div>
-
-          <button
-            type="button"
-            onClick={() => setShowLivePreview(true)}
-            className="live-preview-trigger"
-            aria-label="Open live preview"
-          >
-            <Eye size={15} />
-            <span>Live Preview</span>
-          </button>
+    <div className="studio">
+      <header className="studio-head">
+        <div>
+          <h1>Create notification</h1>
+          <p>Send to subscribers of each selected app’s topic.</p>
         </div>
-
-        {submitting === "send_now" && <div className="fcm-send-state" role="status" aria-live="polite"><span className="fcm-send-orbit"><Radio size={22}/></span><div className="flex-1"><strong>Sending notification</strong><p>Waiting for Firebase to respond. Do not resend.</p><div className="fcm-send-track"><span/></div></div></div>}
-        <div className="compose-form-stack">
-          <Card className="space-y-6 p-6">
-            <div>
-              <div className="mb-1.5 flex items-center justify-between gap-3">
-                <Label>Title</Label>
-                <span className={`text-[12px] font-medium ${payloadTooLarge ? "text-danger" : "text-ink2"}`} aria-live="polite">
-                  {maxPayloadSize.toLocaleString()} / 2,048 bytes
-                </span>
-              </div>
-              <Input value={notificationTitle} onChange={(e) => setNotificationTitle(e.target.value)} />
-            </div>
-
-            <div>
-              <Label>Body</Label>
-              <Textarea rows={4} value={notificationBody} onChange={(e) => setNotificationBody(e.target.value)} />
-            </div>
-
-            <div>
-              <div className="mb-1.5"><Label>Image URL (optional)</Label></div>
-              <div className="flex gap-2">
-                <Input className="min-w-0 flex-1" value={notificationImage} onChange={(e) => { const value = e.target.value; setNotificationImage(value); setPreviewImageUrl(value); setImageUploadError(null); }} placeholder="Paste image URL..." />
-                <input ref={imageFileInputRef} type="file" accept="image/jpeg,image/png,image/webp" className="hidden" onChange={(e) => void handleImageUpload(e.target.files?.[0])} />
-                <button type="button" onClick={() => imageFileInputRef.current?.click()} disabled={imageUploading} className="shrink-0 rounded-lg border border-border bg-surface2 px-3 text-xs font-medium text-white transition hover:bg-surface3 disabled:cursor-not-allowed disabled:opacity-60">
-                  <span className="inline-flex items-center gap-1.5"><Upload size={14} />{imageUploading ? "Uploading..." : "Upload Image"}</span>
-                </button>
-              </div>
-              {notificationImage.trim() && (
-                <div className="mt-2 flex items-center gap-2 text-[11px] text-ink2">
-                  <span className="truncate">{notificationImage}</span>
-                  <button type="button" onClick={() => { setNotificationImage(""); setPreviewImageUrl(""); }} className="shrink-0 hover:text-white" aria-label="Remove image"><X size={13} /></button>
-                </div>
-              )}
-              {imageUploadError && <p className="mt-1.5 text-xs text-danger">{imageUploadError}</p>}
-            </div>
-          </Card>
-
-          <Card className="p-5">
-            <div className="target-apps-heading">
-              <div>
-                <Label>Target apps</Label>
-                <p className="target-apps-subtitle">Choose where this notification will be delivered.</p>
-              </div>
-              <span className="target-apps-count">{selectedAppIds.size} selected</span>
-            </div>
-            <div className="target-app-picker" ref={appPickerRef}>
-              <button type="button" className={`target-app-picker-trigger${appSearchOpen ? " is-open" : ""}`} onClick={() => setAppSearchOpen((open) => !open)} aria-expanded={appSearchOpen}>
-                <span>Select App</span><ChevronDown size={15} />
-              </button>
-              {appSearchOpen && (
-                <div className="target-app-picker-menu">
-                  <div className="target-app-picker-search">
-                    <button type="button" className="target-app-select-all" onClick={toggleAllApps} aria-label={selectedAppIds.size === apps.length && apps.length > 0 ? "Deselect all apps" : "Select all apps"} title={selectedAppIds.size === apps.length && apps.length > 0 ? "Deselect all apps" : "Select all apps"}><Minus size={14} /></button>
-                    <Search size={14} />
-                    <input value={appSearch} onChange={(e) => setAppSearch(e.target.value)} placeholder="Search apps..." autoFocus />
-                  </div>
-                  <div className="target-app-picker-results">
-                    {loadingApps ? <p className="target-app-empty">Loading apps...</p> : filteredApps.length === 0 ? <p className="target-app-empty">No apps found.</p> : filteredApps.map((app) => (
-                      <label key={app.id} className="target-app-row">
-                        <input type="checkbox" checked={selectedAppIds.has(app.id)} onChange={() => toggleApp(app.id)} className="target-app-checkbox" />
-                        <div className="flex h-7 w-7 shrink-0 items-center justify-center overflow-hidden rounded-md bg-surface2 text-ink2">{app.app_icon_url ? <img src={app.app_icon_url} alt={app.name} className="h-full w-full object-cover" /> : <Smartphone size={13} />}</div>
-                        <span className="min-w-0 flex-1 truncate">{app.name}</span>
-                      </label>
-                    ))}
-                  </div>
-                </div>
-              )}
-            </div>
-            {appsLoadError && <p className="mt-2 text-xs text-danger">{appsLoadError}</p>}
-            {inactiveAppCount > 0 && <p className="target-apps-subtitle mt-2">{inactiveAppCount} inactive app{inactiveAppCount === 1 ? " is" : "s are"} hidden. Activate {inactiveAppCount === 1 ? "it" : "them"} on the Apps page to include {inactiveAppCount === 1 ? "it" : "them"}.</p>}
-          </Card>
-
-          <section className="schedule-card">
-            <div className="schedule-section-heading"><p className="text-sm font-semibold text-white">Schedule</p><p className="mt-1 text-[10px] text-ink2">Choose when this notification should be sent.</p></div>
-            <div className="schedule-mode-grid">
-              <button type="button" className={`schedule-mode-tile${!scheduleEnabled ? " is-selected" : ""}`} onClick={() => setScheduleEnabled(false)}><span className="schedule-mode-radio"><span /></span><span><strong>Send Now</strong><small>Deliver immediately</small></span></button>
-              <button type="button" className={`schedule-mode-tile${scheduleEnabled ? " is-selected" : ""}`} onClick={() => setScheduleEnabled(true)}><span className="schedule-mode-radio"><span /></span><span><strong>Schedule</strong><small>Choose a date and time</small></span></button>
-            </div>
-            {scheduleEnabled && (
-              <div className="schedule-settings-card">
-                <div className="schedule-form-grid">
-                  <div className="schedule-field schedule-field-full"><label>Repeat</label><select value={scheduleRepeat} onChange={(e) => setScheduleRepeat(e.target.value as "one-time" | "daily" | "weekly" | "monthly")}><option value="one-time">Once</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly</option></select></div>
-                  {scheduleRepeat === "one-time" ? <><div className="schedule-field"><label>Date</label><input type="date" value={scheduleDate} onChange={(e) => setScheduleDate(e.target.value)} /></div><div className="schedule-field"><label>Send Time</label><input type="time" value={scheduleTime} onChange={(e) => setScheduleTime(e.target.value)} /></div></> : <><div className="schedule-field"><label>Start Date</label><input type="date" value={scheduleStartDate} onChange={(e) => setScheduleStartDate(e.target.value)} /></div><div className="schedule-field"><label>End Date</label><input type="date" min={scheduleStartDate || undefined} value={scheduleEndDate} onChange={(e) => setScheduleEndDate(e.target.value)} /></div><div className="schedule-field schedule-field-full"><label>Send Time</label><input type="time" value={scheduleTime} onChange={(e) => setScheduleTime(e.target.value)} /></div></>}
-                </div>
-                {scheduledPakistanIsoTimes.length > 0 && <div className="schedule-summary-card"><div className="schedule-summary-icon"><Calendar size={15} /></div><div><p>{scheduleRepeat === "one-time" ? "Once delivery" : `${scheduleRepeat.charAt(0).toUpperCase() + scheduleRepeat.slice(1)} delivery`}</p><span>{scheduleTime ? new Date(`1970-01-01T${scheduleTime}`).toLocaleTimeString("en-US", { hour: "numeric", minute: "2-digit" }) : "Select a time"}{scheduleRepeat === "one-time" && scheduleDate ? ` • ${new Date(`${scheduleDate}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}` : scheduleRepeat !== "one-time" && scheduleStartDate && scheduleEndDate ? ` • ${new Date(`${scheduleStartDate}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })} – ${new Date(`${scheduleEndDate}T00:00:00`).toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" })}` : ""}</span></div></div>}
-                {scheduleRepeat !== "one-time" && scheduleStartDate && scheduleEndDate && new Date(`${scheduleEndDate}T00:00:00`) < new Date(`${scheduleStartDate}T00:00:00`) && <p className="schedule-validation-error">End date must be on or after the start date.</p>}
-              </div>
-            )}
-          </section>
-        </div>
-
-        <div className="schedule-actions compose-actions">
-          {scheduleEnabled ? <><button type="button" className="schedule-cancel-button" disabled={submitting !== null} onClick={() => setScheduleEnabled(false)}>Cancel</button><Button className="flex-1" disabled={!canSubmit || submitting !== null} onClick={() => handleSubmit("schedule")}><Calendar size={15} /> {submitting === "schedule" ? "Scheduling..." : "Schedule FCM"}</Button></> : <Button className="w-full" disabled={!canSubmit || submitting !== null} onClick={() => handleSubmit("send_now")}><Radio size={15} className={submitting === "send_now" ? "fcm-send-icon" : ""} /> {submitting === "send_now" ? "Sending..." : "Send Now"}</Button>}
-        </div>
-
-        {error && <p className="text-xs text-danger">{error}</p>}
-        {successMessage && <p className="text-xs text-wave">{successMessage}</p>}
-      </div>
-
-      {showLivePreview && (
-        <div className="live-preview-overlay" role="dialog" aria-modal="true" aria-label="Live notification preview">
-          <button
-            type="button"
-            className="live-preview-backdrop"
-            onClick={() => setShowLivePreview(false)}
-            aria-label="Close preview"
-          />
-
-          <div className="live-preview-modal">
-            <div className="live-preview-phone-stage">
-              <div className="phone live-preview-phone">
-                <div className="phone-screen">
-                  <div className="phone-status">
-                    <span>9:41</span>
-                    <div className="dynamic-island"><i /></div>
-                    <div className="status-icons">
-                      <b>▮▮▮</b>
-                      <span>⌁</span>
-                      <em />
-                    </div>
-                  </div>
-
-                  <div className="lock-date">Tue, 23 Sep</div>
-                  <div className="lock-time">9:41</div>
-
-                  <div className="notification-card live-notification-card">
-                    <div className="notification-text">
-                      <div className="notification-title">
-                        <strong>{notificationTitle.trim() || "Notification title"}</strong>
-                        <span> · Now</span>
-                      </div>
-                      <div className="notification-body">
-                        {(notificationBody.trim() || "Your notification body will appear here.")
-                          .split(/\n+/)
-                          .slice(0, 3)
-                          .map((line, index) => (
-                            <div key={`preview-line-${index}`}>{line || " "}</div>
-                          ))}
-                      </div>
-                    </div>
-
-                    {(previewImageUrl.trim() || notificationImage.trim()) ? (
-                      <img
-                        src={(previewImageUrl.trim() || notificationImage.trim())}
-                        alt=""
-                        className="whatsapp-icon live-preview-image"
-                        onError={(event) => {
-                          event.currentTarget.src = DEFAULT_PREVIEW_ICON;
-                        }}
-                      />
-                    ) : (
-                      <img
-                        src={DEFAULT_PREVIEW_ICON}
-                        alt=""
-                        className="whatsapp-icon live-preview-image"
-                        onError={(event) => {
-                          event.currentTarget.style.display = "none";
-                        }}
-                      />
-                    )}
-                  </div>
-
-                  <div className="lock-shortcuts">
-                    <span>▮</span>
-                    <span>●</span>
-                  </div>
-                  <div className="home-indicator" />
-                </div>
-              </div>
-            </div>
-          </div>
+        <button
+          className="tool"
+          onClick={() => open("Send test")}
+          disabled={!ready || !apps.length}
+        >
+          <Smartphone size={16} />
+          Send test
+        </button>
+      </header>
+      {(error || note || busy) && (
+        <div role="status" className={"notice " + (error ? "bad" : "")}>
+          {error || busy || note}
         </div>
       )}
-    </>
+      <div className="studio-grid">
+        <fieldset disabled={!!busy} className="min-w-0 space-y-4">
+          <section className="box space-y-4">
+            <div className="line">
+              <h2>Audience</h2>
+              <small>{ids.length} selected</small>
+            </div>
+            {!apps.length && !busy ? (
+              <p>
+                <Link href="/apps" className="text-ax-blue">
+                  Add or activate an app
+                </Link>{" "}
+                to get started.
+              </p>
+            ) : (
+              <>
+                <div className="line">
+                  <input
+                    aria-label="Search apps"
+                    placeholder="Search apps or topics"
+                    value={search}
+                    onChange={(e) => filter(e.target.value)}
+                  />
+                  <button
+                    className="tool"
+                    onClick={() =>
+                      select(
+                        ids.length === apps.length ? [] : apps.map((a) => a.id),
+                      )
+                    }
+                  >
+                    {ids.length === apps.length ? "Clear" : "Select all"}
+                  </button>
+                </div>
+                <div className="audience">
+                  {filtered.map((a) => (
+                    <label
+                      key={a.id}
+                      className={ids.includes(a.id) ? "chosen" : ""}
+                    >
+                      <input
+                        type="checkbox"
+                        checked={ids.includes(a.id)}
+                        onChange={(e) =>
+                          select(
+                            e.target.checked
+                              ? [...ids, a.id]
+                              : ids.filter((id) => id !== a.id),
+                          )
+                        }
+                      />
+                      <span className="truncate">
+                        {a.name}
+                        <small className="block truncate">
+                          {a.topic || "Set a topic in Apps"}
+                        </small>
+                      </span>
+                    </label>
+                  ))}
+                  {!filtered.length && <p>No matching apps</p>}
+                </div>
+              </>
+            )}
+          </section>
+          <section className="box space-y-4">
+            <div className="line">
+              <h2>Notification</h2>
+              <button
+                className="tool"
+                disabled={!ready}
+                onClick={() => open("Save template")}
+              >
+                <Bookmark size={15} />
+                Save template
+              </button>
+            </div>
+            {templates.length > 0 && (
+              <div className="line">
+                <select
+                  aria-label="Saved templates"
+                  value={current}
+                  onChange={(e) => {
+                    const t = templates.find((x) => x.id === e.target.value);
+                    choose(e.target.value);
+                    if (t)
+                      write({
+                        title: t.title,
+                        body: t.body,
+                        image: t.image || "",
+                        link: t.link || "",
+                      });
+                  }}
+                >
+                  <option value="">Use a saved template</option>
+                  {templates.map((t) => (
+                    <option key={t.id} value={t.id}>
+                      {t.name}
+                    </option>
+                  ))}
+                </select>
+                {selected && (
+                  <button
+                    className="tool"
+                    aria-label="Delete template"
+                    onClick={() => {
+                      if (window.confirm("Delete this template?"))
+                        run("Deleting", async () => {
+                          await api("/api/templates?id=" + current, "DELETE");
+                          list(templates.filter((t) => t.id !== current));
+                          choose("");
+                        });
+                    }}
+                  >
+                    <Trash2 size={15} />
+                  </button>
+                )}
+              </div>
+            )}
+            <label>
+              <span className="line">
+                Title<small>{draft.title.length} / 150</small>
+              </span>
+              <input
+                aria-label="Title"
+                maxLength={150}
+                placeholder="New update available!"
+                value={draft.title}
+                onChange={(e) => edit("title", e.target.value)}
+              />
+            </label>
+            <label>
+              <span className="line">
+                Message<small>{draft.body.length} / 1,500</small>
+              </span>
+              <textarea
+                aria-label="Message"
+                rows={3}
+                maxLength={1500}
+                placeholder="Explore our latest features and improvements."
+                value={draft.body}
+                onChange={(e) => edit("body", e.target.value)}
+              />
+            </label>
+            <div>
+              <label htmlFor="image">
+                Image URL <small>Optional</small>
+              </label>
+              <div className="line">
+                <input
+                  id="image"
+                  placeholder="https://…"
+                  value={draft.image}
+                  onChange={(e) => edit("image", e.target.value.trim())}
+                />
+                <input
+                  type="file"
+                  hidden
+                  ref={file}
+                  accept="image/png,image/jpeg,image/webp"
+                  onChange={(e) => {
+                    const f = e.target.files?.[0];
+                    if (f) upload(f);
+                    e.target.value = "";
+                  }}
+                />
+                <button className="tool" onClick={() => file.current?.click()}>
+                  <Upload size={15} />
+                  Upload
+                </button>
+              </div>
+              {!validUrl(draft.image) ? (
+                <small className="bad">Use an HTTPS image URL.</small>
+              ) : (
+                draft.image &&
+                imageError === draft.image && (
+                  <small className="bad">
+                    Preview unavailable. Check that the image is public.
+                  </small>
+                )
+              )}
+            </div>
+            <label>
+              Deep link <small>Optional</small>
+              <input
+                value={draft.link}
+                placeholder="myapp://updates"
+                onChange={(e) => edit("link", e.target.value.trim())}
+              />
+            </label>
+            {!validUrl(draft.link, true) ? (
+              <small className="bad">Enter an HTTPS URL or app scheme.</small>
+            ) : (
+              draft.link && <p>The app must handle the deep_link data field.</p>
+            )}
+            <p className={length > 2048 ? "bad" : ""}>
+              {length.toLocaleString()} / 2,048 bytes per topic request
+            </p>
+          </section>
+          <section className="box space-y-4">
+            <h2>Delivery</h2>
+            <div className="switch">
+              <button aria-pressed={!later} onClick={() => setLater(false)}>
+                Send now
+              </button>
+              <button aria-pressed={later} onClick={() => setLater(true)}>
+                Schedule
+              </button>
+            </div>
+            {later && (
+              <>
+                <div className="fields">
+                  <label>
+                    Time zone
+                    <select
+                      aria-label="Time zone"
+                      value={zone}
+                      onChange={(e) => setZone(e.target.value)}
+                    >
+                      {zones.map((z) => (
+                        <option key={z}>{z}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Repeat
+                    <select
+                      aria-label="Repeat"
+                      value={repeat}
+                      onChange={(e) => setRepeat(e.target.value as Repeat)}
+                    >
+                      {["once", "daily", "weekly", "monthly"].map((r) => (
+                        <option value={r} key={r}>
+                          {r[0].toUpperCase() + r.slice(1)}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                  <label>
+                    Date
+                    <input
+                      type="date"
+                      value={date}
+                      onChange={(e) => setDate(e.target.value)}
+                    />
+                  </label>
+                  <label>
+                    Time
+                    <input
+                      type="time"
+                      value={time}
+                      onChange={(e) => setTime(e.target.value)}
+                    />
+                  </label>
+                  {repeat !== "once" && (
+                    <label>
+                      Through
+                      <input
+                        type="date"
+                        min={date}
+                        value={end}
+                        onChange={(e) => setEnd(e.target.value)}
+                      />
+                    </label>
+                  )}
+                </div>
+                {delivery.error ? (
+                  <p className="bad">{delivery.error}</p>
+                ) : (
+                  !!delivery.times.length && <p>{summary}</p>
+                )}
+              </>
+            )}
+            <button
+              className="primary w-full"
+              disabled={!valid}
+              onClick={() =>
+                open(later ? "Schedule notification" : "Send notification")
+              }
+            >
+              {later ? <CalendarClock size={16} /> : <Send size={16} />}Review{" "}
+              {later ? "schedule" : "notification"}
+            </button>
+            {error && <p className="bad">{error}</p>}
+          </section>
+        </fieldset>
+        <aside className="preview box space-y-4">
+          <h2>Live preview</h2>
+          <div className="switch">
+            {["Android", "iOS"].map((p) => (
+              <button
+                key={p}
+                aria-pressed={platform === p}
+                onClick={() => switchOS(p)}
+              >
+                {p}
+              </button>
+            ))}
+          </div>
+          <div className={"device " + (os ? "android" : "ios")}>
+            <div className="line">
+              <b>9:41</b>
+              <i />
+              <span className="flex gap-1">
+                <Wifi size={15} />
+                <BatteryFull size={17} />
+              </span>
+            </div>
+            <div className="clock">{os ? "09:41" : "9:41"}</div>
+            <div className="text-center text-sm">Monday, December 21</div>
+            <div className="push">
+              {!os && (
+                <span className="push-icon">
+                  <Bell size={18} />
+                </span>
+              )}
+              <div className="min-w-0 flex-1">
+                <div className="line">
+                  {os && <Bell size={14} />}
+                  <span className="flex-1 truncate">
+                    {chosen[0]?.name || "My Application"}
+                  </span>
+                  <span>now</span>
+                </div>
+                <strong>{draft.title || "Notification title"}</strong>
+                <div className="push-body">
+                  {draft.body || "Your message will appear here."}
+                </div>
+                {os &&
+                  draft.image &&
+                  validUrl(draft.image) &&
+                  imageError !== draft.image && (
+                    <img
+                      alt=""
+                      referrerPolicy="no-referrer"
+                      src={draft.image}
+                      onError={() => broken(draft.image)}
+                    />
+                  )}
+              </div>
+              {!os &&
+                draft.image &&
+                validUrl(draft.image) &&
+                imageError !== draft.image && (
+                  <img
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    src={draft.image}
+                    onError={() => broken(draft.image)}
+                  />
+                )}
+            </div>
+          </div>
+          <p>
+            Sample lock screen for {chosen[0]?.name || "the first selected app"}
+            . Appearance varies by device.
+          </p>
+        </aside>
+      </div>
+      <dialog ref={dialog} className="box" onClose={() => setToken("")}>
+        <form
+          className="space-y-4"
+          onSubmit={(e) => {
+            e.preventDefault();
+            confirm();
+          }}
+        >
+          <h2>{mode}</h2>
+          {mode === "Save template" ? (
+            <label>
+              Template name
+              <input
+                autoFocus
+                required
+                maxLength={80}
+                value={name}
+                onChange={(e) => rename(e.target.value)}
+              />
+            </label>
+          ) : mode === "Send test" ? (
+            <>
+              <label>
+                Application
+                <select value={device} onChange={(e) => pick(e.target.value)}>
+                  {apps.map((a) => (
+                    <option key={a.id} value={a.id}>
+                      {a.name}
+                    </option>
+                  ))}
+                </select>
+              </label>
+              <label>
+                Device registration token
+                <input
+                  type="password"
+                  autoComplete="off"
+                  required
+                  minLength={20}
+                  value={token}
+                  onChange={(e) => setToken(e.target.value.trim())}
+                />
+              </label>
+              <p>
+                One real notification will be sent to this device now. The token
+                is discarded.
+              </p>
+            </>
+          ) : (
+            <>
+              <b className="block break-words">{draft.title}</b>
+              <p>{summary}</p>
+              <p>All subscribers of these topics will be targeted.</p>
+              <ul className="max-h-44 overflow-auto">
+                {chosen.map((a) => (
+                  <li key={a.id} className="break-words">
+                    {a.name} · {a.topic}
+                  </li>
+                ))}
+              </ul>
+              <p>
+                {ids.length * (later ? delivery.times.length : 1)} topic
+                requests. Device reach is unknown.
+              </p>
+            </>
+          )}
+          <div className="line">
+            <button
+              className="tool"
+              type="button"
+              onClick={() => dialog.current?.close()}
+            >
+              Cancel
+            </button>
+            <button className="primary" disabled={!!busy}>
+              <Check size={16} />
+              {mode}
+            </button>
+          </div>
+        </form>
+      </dialog>
+    </div>
   );
 }

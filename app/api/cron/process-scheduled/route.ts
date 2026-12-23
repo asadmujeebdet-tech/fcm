@@ -24,7 +24,7 @@ export async function GET(req: NextRequest) {
     // This prevents two scheduler invocations from processing the same message.
     const result = await query<Message>(
       "SELECT * FROM public.claim_scheduled_messages($1)",
-      [25],
+      [1],
     );
 
     if (!result.rows.length) {

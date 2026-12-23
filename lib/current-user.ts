@@ -38,7 +38,7 @@ export async function getConfiguredOwnerId(): Promise<string | null> {
 }
 
 export async function getCurrentUserId(): Promise<string | null> {
-  const token = cookies().get(AUTH_COOKIE)?.value;
+  const token = (await cookies()).get(AUTH_COOKIE)?.value;
   if (!(await isValidAuthToken(token))) return null;
 
   return getConfiguredOwnerId();

@@ -40,6 +40,7 @@ select cron.schedule(
           where name = 'fcm_scheduler_cron_secret'
         )
       ),
+      timeout_milliseconds := 95000,
       body := jsonb_build_object('triggered_at', now())
     ) as request_id;
   $$

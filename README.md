@@ -1,519 +1,108 @@
-# FCM Broadcast
+# FCM Broadcast 2.5
 
-A lightweight Firebase Cloud Messaging dashboard for managing multiple apps, composing notifications, sending immediately, and scheduling FCM sends through Supabase Cron + Edge Functions.
+Multi-app, single-owner notification dashboard. Based on `grok-firebase-native-tracking` at `5fa9048b114a5a142aea237e723aadb3681611d9`. Built with Next.js 15, React 19, PostgreSQL, Supabase Cron and Firebase.
 
-Built with Next.js 14, TypeScript, Supabase/Postgres, Firebase Admin for immediate sends, and the Firebase Cloud Messaging HTTP v1 API inside the scheduled Edge Function.
+## Upgrade the existing branch
 
-## Features
+1. Extract the ZIP. The root contains `package.json`, `app/` and `supabase/`. Upload the **contents** to the target branch or copy them into your local checkout, review the diff, commit and push. Uploading the unopened ZIP stores an archive. GitHub will not unpack it. The package excludes dependencies, build output and Supabase CLI project state. If the branch already tracks `supabase/.temp`, remove those cached files separately with `git rm -r --cached --ignore-unmatch supabase/.temp` in your checkout.
+2. Back up the database, keep the original encryption key, pause scheduled processing and wait for in-progress sends to finish. If GitHub automatically publishes your web app, stage the changes on a separate branch until the database and worker are ready.
+3. For an existing installation with `firebase_apps.topic`, `messages.analytics_label` and the tracking tables, run **`supabase/migrations/20261223090000_campaigns.sql`** in the Supabase SQL Editor. The migration installs queue functions, templates, request keys and audit logging. It restricts direct client access to apps and campaigns. Dashboard access uses the server database connection. Check any separate clients before upgrading. Do not replay all historical migrations.
+4. From the extracted project, use the Supabase CLI to deploy the worker and its shared module. Confirm the project reference before deploying.
 
-- Password-based dashboard login
-- Firebase app management with encrypted service-account storage
-- Multi-app notification composer
-- Dynamic mobile Live Preview
-- Send now
-- Scheduled FCM sends
-- Scheduled delivery status written back to Supabase
-- History with per-app delivery results
-- Supabase `pg_cron` + `pg_net` scheduler
-- Supabase Edge Function processor
-- Atomic job claiming to prevent duplicate scheduled sends
-
-## Scheduling architecture
-
-Scheduled messages do **not** depend on the browser, Vercel, Render, Bree.js, Redis, or an in-process timer.
-
-```
-/compose
-   |
-   | POST /api/messages (action=schedule)
-   v
-Supabase PostgreSQL
-messages.status = scheduled
-messages.scheduled_at = requested time
-   |
-   | pg_cron every minute
-   v
-pg_net
-   |
-   | POST
-   v
-Supabase Edge Function
-process-scheduled-fcm
-   |
-   | claim_scheduled_messages()
-   | status -> sending
-   v
-Firebase Cloud Messaging HTTP v1
-   |
-   +--> target sent
-   +--> target failed
-   |
-   v
-messages.status = sent / partial_failure / failed
-```
-
-Supabase documents using `pg_cron` with `pg_net` to invoke Edge Functions on a recurring schedule, including an every-minute schedule. See the official documentation: https://supabase.com/docs/guides/functions/schedule-functions
-
-The scheduler uses an atomic Postgres claim function with `FOR UPDATE SKIP LOCKED`, so overlapping cron invocations cannot claim the same scheduled message. Jobs stuck in `sending` for more than 10 minutes are returned to `scheduled` automatically.
-
-## Project structure
-
-```
-fcm/
-├── app/
-│   ├── (dashboard)/
-│   │   ├── apps/
-│   │   ├── compose/
-│   │   ├── dashboard/
-│   │   └── history/
-│   ├── api/
-│   │   ├── apps/
-│   │   ├── cron/
-│   │   └── messages/
-│   ├── login/
-│   └── page.tsx
-├── components/
-├── lib/
-├── supabase/
-│   ├── functions/
-│   │   ├── .env.example
-│   │   └── process-scheduled-fcm/
-│   │       └── index.ts
-│   ├── migrations/
-│   │   └── 20260927_fcm_scheduler.sql
-│   ├── config.toml
-│   ├── cron-setup.sql
-│   └── schema.sql
-├── types/
-├── middleware.ts
-├── vercel.json
-└── README.md
-```
-
-## 1. Database setup
-
-The existing database schema is in:
-
-```
-supabase/schema.sql
-```
-
-Run it in Supabase SQL Editor if the project has not been initialized yet.
-
-Then run, in order:
-
-```
-supabase/migrations/20260927_fcm_scheduler.sql
-supabase/migrations/20260929_harden_targets_and_recovery.sql
-```
-
-**Run the second migration before deploying this version of the app.** The app now
-writes `message_targets.app_name`, which does not exist until the migration is applied.
-
-This migration:
-
-- enables `pg_cron`
-- enables `pg_net`
-- creates `claim_scheduled_messages()`
-- adds atomic scheduled-message claiming
-- recovers stale `sending` jobs after 10 minutes
-
-The `20260929_harden_targets_and_recovery.sql` migration additionally:
-
-- changes `message_targets.app_id` from `ON DELETE CASCADE` to `ON DELETE SET NULL` and
-  stores an `app_name` snapshot, so deleting an app no longer erases it from past broadcasts
-- extends stale-job recovery to "Send now" messages that were killed mid-send
-
-## 2. Required Vercel / Next.js environment variables
-
-Keep the existing application variables:
-
-```bash
-# Dashboard login. Server-side only: never prefix the password with NEXT_PUBLIC_.
-EMAIL=admin@example.com
-PASSWORD=your-login-password
-
-# Optional: prefill the email field on /login (the email is not secret).
-NEXT_PUBLIC_EMAIL=admin@example.com
-
-DATABASE_URL=your-supabase-postgres-connection-string
-
-ENCRYPTION_SECRET_KEY=64-character-hex-string
-
-
-```
-
-> **Security:** `NEXT_PUBLIC_*` variables are compiled into the browser bundle and are
-> readable by anyone who opens the site. Do **not** set `NEXT_PUBLIC_PASSWORD`. If you
-> ever did in production, remove it, redeploy, and change `PASSWORD` (it is also the
-> key that signs login sessions, so changing it signs everyone out).
-
-Generate the encryption key with:
-
-```bash
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-```
-
-Do **not** put Firebase service-account JSON into Vercel environment variables. The existing app encrypts the service-account JSON before storing it in the database.
-
-## 3. Supabase Edge Function secrets
-
-The scheduled processor runs inside Supabase, so these values must also exist as **Supabase Edge Function secrets**.
-
-Set:
-
-```text
-SUPABASE_SERVICE_ROLE_KEY
-ENCRYPTION_SECRET_KEY
-FCM_CRON_SECRET
-```
-
-### SUPABASE_SERVICE_ROLE_KEY
-
-Use the Supabase server-side service-role key for the Edge Function only.
-
-Do not put this key in browser/client code or GitHub.
-
-### ENCRYPTION_SECRET_KEY
-
-This must be the **same 64-character hex value used by the Next.js application**.
-
-The Edge Function needs the same key because it decrypts the Firebase service-account JSON stored by the existing app.
-
-### FCM_CRON_SECRET
-
-The Edge Function accepts the secret under either name, `CRON_SECRET` or `FCM_CRON_SECRET`.
-Use one, and store the same value in the Vault entry `fcm_scheduler_cron_secret`.
-
-Generate a separate random secret:
-
-```bash
-node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
-```
-
-Example:
-
-```text
-FCM_CRON_SECRET=replace-with-your-generated-secret
-```
-
-Never commit the real value.
-
-Supabase Edge Function secrets can be configured from the Dashboard or with the Supabase CLI. See: https://supabase.com/docs/guides/functions/secrets
-
-## 4. Deploy the Edge Function
-
-Install/login to the Supabase CLI and link the repository to your Supabase project.
-
-Then:
-
-```bash
+```sh
 supabase functions deploy process-scheduled-fcm --project-ref YOUR_PROJECT_REF
 ```
 
-Set the production secrets:
+5. Deploy the web app with Node 22.18+ or Node 24. Verify environment variables below, then resume the one-minute Cron schedule. Existing Vault secrets can stay in place. The new `cron-setup.sql` sets a 95-second HTTP timeout. For an existing job, run only the section starting with `select cron.unschedule` to update it after checking the Vault entries.
+6. n8n starts **disabled**. Set up network restrictions below before enabling the webhook. Validate with a dry run from the n8n host.
+7. Before a broadcast, test one registered device on a staging project and schedule a staging topic. Verify the worker log, History and actual receipt. A campaign may be accepted with no subscribers. A restored or rolled-back deployment must keep Cron paused until you reconcile queued messages to prevent unintended repeats.
 
-```bash
-supabase secrets set SUPABASE_SERVICE_ROLE_KEY="YOUR_SERVICE_ROLE_KEY"
-supabase secrets set ENCRYPTION_SECRET_KEY="YOUR_64_CHAR_HEX_KEY"
-supabase secrets set FCM_CRON_SECRET="YOUR_CRON_SECRET"
+## Fresh Supabase installation
+
+Run `supabase/schema.sql`, then enable `pg_cron` and `pg_net` in Supabase and run `supabase/migrations/20261223090000_campaigns.sql`. For public notification image uploads also run `supabase/migrations/20260930_notification_image_storage.sql` once. The other migrations describe older installations.
+
+Set the server environment and worker secrets. Deploy the worker as above. Edit a **private copy** of `supabase/cron-setup.sql` with your project reference and a long random secret matching `FCM_CRON_SECRET`. Execute that copy in SQL Editor. The SQL stores the scheduled request URL and secret in Vault. The worker validates its bearer secret directly. Keep the secret out of source control.
+
+## Configuration
+
+| Web server variable | Purpose |
+| --- | --- |
+| `EMAIL`, `PASSWORD` | Single dashboard login. Use a long random password. Rotating it invalidates sessions. |
+| `DATABASE_URL` | PostgreSQL connection for the server role with access to the public schema and queue functions. Use the Supabase session or transaction pooler as appropriate. |
+| `DATABASE_CA_PEM` | Trusted database CA if the server certificate needs it. Remote TLS verification is enabled. Use PEM with real newlines or escaped `\n`. |
+| `ENCRYPTION_SECRET_KEY` | Existing 64-hex-character AES-256-GCM key. The worker must use exactly the same key. |
+| `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY` | Server-side image uploads. Uploaded images are public. |
+| `NEXT_PUBLIC_EMAIL` | Optional visible login prefill. Never expose passwords, keys or service accounts through public variables. |
+| `CRON_SECRET` | Optional separate bearer secret for the alternative server cron route. Leave unset when using only Supabase Cron. |
+
+The Supabase function needs `SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`, `ENCRYPTION_SECRET_KEY` and `FCM_CRON_SECRET`. Supabase normally supplies its URL and service key. The worker also recognizes the older `CRON_SECRET` name first. Avoid conflicting values.
+
+For a fresh installation generate two independent secrets, one for encryption and one for Cron, by running this command twice. Store them in separate secret manager entries. Never rotate an existing encryption key without migrating encrypted app credentials.
+
+```sh
+node -e "console.log(require('crypto').randomBytes(32).toString('hex'))"
 ```
 
-You can verify the configured secret names with:
+Use the Apps page to add Firebase credentials and a subscribed topic. The service account needs permission to send through FCM HTTP v1. Its JSON is encrypted in PostgreSQL. Keep deployed apps on HTTPS. Limit access to the dashboard and login endpoint at the hosting firewall. Restrict request size and rate at the network edge.
 
-```bash
-supabase secrets list
-```
+## Local development and verification
 
-The values themselves should never be committed to this repository.
-
-## 5. Configure Supabase Cron
-
-Before running `supabase/cron-setup.sql`, replace:
-
-```text
-YOUR_PROJECT_REF
-REPLACE_WITH_YOUR_FCM_CRON_SECRET
-```
-
-with your real values.
-
-The script stores the project URL and cron secret in Supabase Vault and creates:
-
-```text
-process-scheduled-fcm
-```
-
-with:
-
-```text
-* * * * *
-```
-
-That means Supabase Cron invokes the Edge Function every minute.
-
-Run the completed SQL in:
-
-**Supabase Dashboard → SQL Editor**
-
-File:
-
-```text
-supabase/cron-setup.sql
-```
-
-Supabase recommends Vault for credentials used by scheduled Edge Function calls: https://supabase.com/docs/guides/functions/schedule-functions
-
-## 6. Important: Firebase Cloud Messaging API
-
-The scheduled Edge Function sends through the Firebase Cloud Messaging HTTP v1 API.
-
-Each Firebase app already has an encrypted service-account JSON stored in `firebase_apps`.
-
-The service account must have permission to send FCM messages, and the Firebase Cloud Messaging API must be enabled for the target Firebase project.
-
-Firebase's HTTP v1 API uses a short-lived OAuth 2.0 access token derived from the service account and sends to:
-
-```text
-POST https://fcm.googleapis.com/v1/projects/PROJECT_ID/messages:send
-```
-
-See the official Firebase documentation:
-
-https://firebase.google.com/docs/cloud-messaging/send/v1-api
-
-## 7. How scheduling works
-
-When the user clicks **Schedule** in `/compose`:
-
-```text
-POST /api/messages
-action = schedule
-scheduledAt = selected ISO timestamp(s)
-```
-
-The Next.js API creates the message and target rows:
-
-```text
-messages.status = scheduled
-message_targets.status = pending
-```
-
-The browser can then close. No timer remains in the browser.
-
-Every minute:
-
-```text
-pg_cron
-  -> pg_net
-  -> process-scheduled-fcm
-  -> claim due messages
-  -> Firebase FCM
-  -> update target status
-  -> update message status
-```
-
-A successful message becomes:
-
-```text
-sent
-```
-
-Mixed target results become:
-
-```text
-partial_failure
-```
-
-If every target fails:
-
-```text
-failed
-```
-
-Individual target rows contain:
-
-```text
-pending
-sent
-failed
-```
-
-with the FCM message ID or error message where available.
-
-## 8. Timezone
-
-The database stores scheduled timestamps as `timestamptz`.
-
-The browser converts the selected `datetime-local` value to an ISO timestamp before sending it to the API.
-
-For example, Pakistan time (UTC+05:00):
-
-```text
-2026-09-27T20:30:00+05:00
-```
-
-The database compares the timestamp using its absolute instant, so the cron does not need to know the user's local timezone.
-
-## 9. Vercel
-
-Vercel is only responsible for the Next.js web application.
-
-The old Vercel cron is no longer used for scheduled FCM processing. Scheduling is owned by Supabase Cron.
-
-Deploy normally:
-
-```bash
-npm install
+```sh
+npm ci
+npm test
 npm run build
-npx vercel
+npm start
 ```
 
-Add the normal Next.js environment variables to Vercel.
+For development, place local settings in `.env.local` and run `npm run dev`. The production build can run without real credentials. Runtime operations need the database and server environment. Run `tests/queue.sql` only in a **disposable** initialized PostgreSQL database with no active jobs. Its fixtures run in a rolled-back transaction.
 
-Do not add the Supabase Edge Function's service-role key to browser-exposed variables.
+## Compose and delivery
 
-## 10. Render
+- Select active apps and check their topics. The preview uses the first selected app. Android and iOS layouts are illustrative. A device test uses Firebase Admin SDK and one registration token. It sends immediately, even if the campaign is scheduled. The tool never stores a token list. It clears the test token after use, including invalid tokens.
+- Save templates by name. Replacing one requires confirmation. Duplicate a campaign from its report to copy its content and currently active apps. Review the topics again. Scheduling and idempotency keys are reset.
+- HTTPS image URLs and app links are validated. The 2,048-byte topic check includes the serialized payload. A deep link travels as `data.deep_link` and opens only if the receiving app already handles it. Platform-specific image presentation can require existing mobile support.
+- Scheduling defaults to Asia/Karachi. Each occurrence stores an absolute instant and the chosen time zone. Daily, weekly and monthly schedules preserve local wall time. Skipped dates such as February 31 are omitted. Ambiguous or nonexistent daylight saving times are rejected. Cancel individual pending occurrences in History. Canceling a retry cannot retract accepted requests.
+- Limits per submission are 100 apps, 366 times and 1,000 app/time combinations. New campaign submissions share a per-owner rolling limit of 10 requests and 1,000 combinations per minute. Tests have a separate five-per-minute limit.
+- Topic sends use HTTP v1 for both the web app and Edge worker. PostgreSQL leases and row locks coordinate workers. The web handler attempts immediate sends and returns remaining work to the queue. Cron processes due work every minute. Disabled or removed apps fail without sending. App removal retains past target results.
+- HTTP 429, 500 and 503 are eligible for up to three total attempts with backoff, jitter and Retry-After. A worker that stops responding can be reclaimed after ten minutes. Interrupted attempts and transport timeouts are recorded as failures with unknown outcomes. Check Firebase before manually duplicating them. No sender can guarantee exactly-once device delivery.
 
-Render can still host the same Next.js application if needed. It is not responsible for scheduled FCM processing.
+## n8n without webhook credentials
 
-The Supabase Cron + Edge Function pipeline works independently of whether the web application is currently running.
+`POST /api/integrations/n8n/send` returns 403 by default. Choose one deployment mode.
 
-## 11. Local development
+- **IP allowlist**. Put a trusted reverse proxy in front of the origin. Block direct origin traffic, strip client-supplied forwarding headers and overwrite `X-Real-IP` with the verified source address. Set `N8N_TRUST_PROXY=true` and `N8N_ALLOWED_IPS` to comma-separated exact IP addresses. No CIDR or forwarded chains. Never trust a browser-provided address.
+- **Private ingress**. Only when an external firewall, VPN or platform routing rule already restricts this route to n8n, set `N8N_PRIVATE_NETWORK=true`. This setting delegates all filtering to the network and bypasses the application IP check. Never use it on a publicly reachable route.
 
-```bash
-npm install
-npm run dev
-```
-
-For Edge Function local development, copy:
-
-```text
-supabase/functions/.env.example
-```
-
-to:
-
-```text
-supabase/functions/.env
-```
-
-and fill in real values.
-
-Never commit:
-
-```text
-.env
-.env.local
-supabase/functions/.env
-```
-
-## 12. Test the scheduler
-
-First create a notification from `/compose` scheduled for a time a few minutes in the future.
-
-Then check:
-
-**Supabase Dashboard → Cron → process-scheduled-fcm**
-
-You should see a successful cron execution.
-
-Then check:
-
-**Supabase Dashboard → Table Editor → messages**
-
-The message should progress:
-
-```text
-scheduled
-  -> sending
-  -> sent / partial_failure / failed
-```
-
-Open the message in the FCM dashboard History page to see per-app target results.
-
-For debugging, also check:
-
-**Supabase Dashboard → Edge Functions → process-scheduled-fcm → Logs**
-
-## 13. Troubleshooting: "some apps did not get the notification"
-
-The History page shows one row per app. `accepted` means **Google's FCM API accepted the
-request**. It does not mean a device received it. FCM accepts a topic message even when
-nobody is subscribed to that topic, so an app can be `accepted` and still deliver nothing.
-
-If an app shows `accepted` but users get nothing:
-
-1. The app's stored **topic** must match, exactly and case-sensitively, the topic that
-   the mobile app passes to `subscribeToTopic(...)`.
-2. Send a test from **Firebase Console -> Messaging** to the same topic. If that also
-   fails, the problem is on the device or app side (not subscribed, notification
-   permission denied on Android 13+, or a missing APNs key for iOS), not in this dashboard.
-3. Confirm the app's service account belongs to the same Firebase project as the
-   mobile app (`project_id` on the Apps page).
-
-If an app shows `failed`, the reason is stored on the target and shown in History.
-Inactive apps are hidden from Compose; Compose tells you how many are hidden.
-
-## 14. Security
-
-- Never commit Firebase service-account JSON.
-- Never commit `SUPABASE_SERVICE_ROLE_KEY`.
-- Never commit `FCM_CRON_SECRET`.
-- Never commit `ENCRYPTION_SECRET_KEY`.
-- The scheduled Edge Function is not public; it requires the private cron secret.
-- The Edge Function uses the server-side Supabase service-role key to process jobs and bypass RLS.
-- Cron credentials are stored in Supabase Vault rather than source control.
-
-## Useful commands
-
-```bash
-npm run dev
-npm run build
-npm run start
-
-supabase functions deploy process-scheduled-fcm --project-ref YOUR_PROJECT_REF
-supabase secrets list
-```
-
-
-## n8n integration
-
-The FCM dashboard exposes a machine-to-machine endpoint for n8n:
-
-```text
-POST /api/integrations/n8n/send
-```
-
-No Authorization header is required. **Warning:** this endpoint is public at the application layer and permits sending notifications to the configured owner's apps. Deploy behind a private network or IP allowlist; do not expose it directly to the public internet. Dashboard login remains enabled.
-
-### Send immediately
+The n8n page provides a copyable URL, JSON, cURL, a validation-only webhook test and recent execution events. A browser test may receive 403 if only the n8n server is allowed. Keep the allowlist narrow. Blocked network requests are visible at the ingress. Application logs cover requests that pass the network guard.
 
 ```json
 {
-  "appIds": ["APP_UUID_1", "APP_UUID_2"],
-  "title": "Weekend Offer",
-  "body": "Get your special offer today!",
-  "imageUrl": "https://example.com/banner.png",
-  "action": "send_now"
+  "appIds": ["REPLACE_WITH_APP_UUID"],
+  "title": "New update available!",
+  "body": "Explore the latest improvements.",
+  "action": "send_now",
+  "dryRun": true
 }
 ```
 
-### Schedule
+Use `Content-Type: application/json`. Set `dryRun` to false only when ready. For scheduled sends use `"action": "schedule"` with `scheduledAt` as a future ISO timestamp with offset or an array of instants. Optional fields include `imageUrl`, `deepLink` and `timeZone`. The timestamp determines delivery. Topics are taken from each app configuration.
 
-```json
-{
-  "appIds": ["APP_UUID_1", "APP_UUID_2"],
-  "title": "Good Morning!",
-  "body": "Start your day with our app.",
-  "imageUrl": "",
-  "action": "schedule",
-  "scheduledAt": "2026-09-30T09:00:00+05:00"
-}
-```
+Send a stable `Idempotency-Key` such as `campaign-{{$execution.id}}` per logical request. Retrying the same key returns the existing campaigns. Different content under the same key returns 409. Without a key the server suppresses equivalent requests for five minutes. A 201 indicates creation. Inspect `status` and per-target results for actual FCM acceptance. A 429 calls for a later retry with the same key.
 
-The n8n endpoint validates app ownership, creates the same `messages` and `message_targets` records used by the dashboard, and reuses the existing multi-app FCM dispatcher for immediate sends. Scheduled requests use the existing Supabase Cron + Edge Function scheduler.
+## Reporting scope
 
-## Dashboard tracking
+Dashboard totals count one terminal app-target result per campaign. The acceptance percentage uses accepted divided by accepted plus failed. Failed includes local validation, authorization and uncertain transport outcomes. Pending sends, device tests and repeated attempts are excluded. Topic acceptance gives no device count. The seven-day chart uses UTC. History provides CSV, and comparison covers the last 20 campaigns with results.
 
-The dashboard displays only FCM accepted and failed app-target requests, plus acceptance rate. Device delivery, impressions, opens and dismissals are not displayed because the existing device-event endpoint requires mobile app instrumentation. Historical event data and compatibility endpoints are retained. No mobile code changes are required.
+The selected Firebase project is checked automatically with its stored account. No generated metrics are used. Missing permissions, opt-in, reporting delays or insufficient traffic can leave reports empty.
+
+- [FCM Data API](https://firebase.google.com/docs/cloud-messaging/understand-delivery) uses Firebase Management API discovery and delivery data for Android registrations. The dashboard checks up to 12 apps and the first response page per app. Delivery percentages use Google's eligible sample. Campaign views require an exact analytics label.
+- [Analytics Data API](https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/properties/runReport) uses Firebase analyticsDetails and read access to the linked GA4 property. Existing notification events for the past seven days are property-wide. They are never assigned to a campaign by inference.
+- [BigQuery](https://cloud.google.com/bigquery/docs/reference/rest/v2/jobs/query) checks for the standard `firebase_messaging.data` export. A query runs only after confirmation, with a 100 MB billed-byte ceiling. Grant dataset read and query-job permissions if required. The report reads the latest seven UTC partitions and up to 100 event/label groups. Delivery rows require existing export support. Queries can incur charges.
+
+The legacy device event route remains available for existing clients. It is independent of provider reporting. New mobile instrumentation is unnecessary for the core dashboard.
+
+## Backups and operations
+
+Enable managed database backups or point-in-time recovery in your hosting account. An optional `scripts/backup.sh` makes an encrypted public-schema snapshot on a trusted host. Install compatible `pg_dump`, `pg_restore` and `age`. Set `PGHOST`, `PGUSER`, `PGDATABASE`, `PGPASSFILE`, `PGSSLROOTCERT` as needed, `BACKUP_DIR` outside the checkout and `BACKUP_RECIPIENT` to an age public recipient. Run `bash scripts/backup.sh` from a daily timer. Retain protected copies off-host. No backup schedule is enabled by a GitHub upload.
+
+The snapshot excludes Storage objects, Vault, authentication, Cron configuration and cluster roles. Back those up separately and retain the encryption key and age identity outside the database. Practice restoring into an isolated project with outbound delivery blocked. Decrypt with `age --decrypt`, restore with `pg_restore --no-owner --no-privileges`, reapply the campaign migration for grants and review pending campaigns before enabling Cron. Keep a rollback snapshot and the previous worker and web release together.

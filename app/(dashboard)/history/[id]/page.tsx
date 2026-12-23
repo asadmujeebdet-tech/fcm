@@ -1,5 +1,9 @@
 import { ReportClient } from "./ReportClient";
 
-export default function CampaignReportPage({ params }: { params: { id: string } }) {
-  return <ReportClient id={params.id} />;
+export default async function CampaignReportPage({
+  params,
+}: {
+  params: Promise<{ id: string }>;
+}) {
+  return <ReportClient id={(await params).id} />;
 }

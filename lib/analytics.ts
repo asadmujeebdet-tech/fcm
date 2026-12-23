@@ -19,7 +19,7 @@ export function pct(value: number, of: number): number | null {
  */
 export function rates(t: Totals) {
   return {
-    delivery: t.sent > 0 && t.delivered <= t.sent ? pct(t.delivered, t.sent) : null,
+    delivery: null,
     show: t.shown <= t.delivered ? pct(t.shown, t.delivered) : null,
     open: pct(t.opened, t.shown),
     dismiss: pct(t.dismissed, t.shown),
