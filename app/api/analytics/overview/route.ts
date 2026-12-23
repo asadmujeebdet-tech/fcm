@@ -1,62 +1,98 @@
 import { getCurrentUserId } from "@/lib/current-user";
 import { query } from "@/lib/db";
-import { toTotals, emptyTotals } from "@/lib/analytics";
-export async function GET() {
+import { counts, sum } from "@/lib/engagement";
+import {
+  completed,
+  counters,
+  dateKey,
+  today,
+  trackingJoin,
+} from "@/lib/engagement-sql";
+import { z } from "zod";
+
+export async function GET(req: Request) {
   const user = await getCurrentUserId();
   if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
-  const [projects, daily, errors, recent, count] = await Promise.all([
-    query(
-      `select a.id,a.name,a.app_icon_url icon,count(*) filter(where t.status='sent') sent,count(*) filter(where t.status='failed') failed
- from public.firebase_apps a left join public.message_targets t on t.app_id=a.id
- where a.user_id=$1 group by a.id
- union all
- select null,'Removed apps',null,count(*) filter(where t.status='sent'),count(*) filter(where t.status='failed')
- from public.message_targets t join public.messages m on m.id=t.message_id where t.app_id is null and m.user_id=$1 having count(*)>0
- order by name`,
-      [user],
-    ),
-    query(
-      `with activity as (
- select (coalesce(t.finished_at,t.sent_at,m.sent_at,m.created_at) at time zone 'UTC')::date as "day",t.status
- from public.messages m join public.message_targets t on t.message_id=m.id
- where m.user_id=$1 and t.status in ('sent','failed'))
- select d.day::date::text as "day",count(*) filter(where a.status='sent')::int sent,count(*) filter(where a.status='failed')::int failed
- from generate_series(date_trunc('day',now() at time zone 'UTC')-interval '6 days',date_trunc('day',now() at time zone 'UTC'),interval '1 day') d(day)
- left join activity a on a.day=d.day group by d.day order by d.day`,
-      [user],
-    ),
-    query(
-      `select coalesce(left(t.error_message,150),'Unspecified error') reason,count(*)::int n
- from public.message_targets t join public.messages m on t.message_id=m.id where m.user_id=$1 and t.status='failed' group by 1 order by n desc limit 6`,
-      [user],
-    ),
-    query(
-      `select m.id,m.notification_title title,count(*) filter(where t.status='sent')::int sent,count(*) filter(where t.status='failed')::int failed
- from public.messages m join public.message_targets t on t.message_id=m.id where m.user_id=$1 and t.status in ('sent','failed')
- group by m.id order by m.created_at desc limit 20`,
-      [user],
-    ),
-    query("select count(*)::int n from public.messages where user_id=$1", [
-      user,
-    ]),
-  ]);
-  const apps = projects.rows.map((r) => ({
-    id: r.id ?? "removed",
-    name: r.name,
-    icon: r.icon,
-    ...toTotals(r),
-  }));
-  const totals = apps.reduce(
-    (a, t) => ({ ...a, sent: a.sent + t.sent, failed: a.failed + t.failed }),
-    emptyTotals,
-  );
-  return Response.json({
-    apps,
-    totals,
-    days: daily.rows,
-    errors: errors.rows,
-    recent: recent.rows,
-    campaigns: count.rows[0].n,
-    appCount: apps.filter((a) => a.id !== "removed").length,
-  });
+  const p = new URL(req.url).searchParams;
+  const app = p.get("app") || null,
+    days = Number(p.get("days") || 7);
+  if (
+    ![7, 14, 30, 90].includes(days) ||
+    (app && !z.string().uuid().safeParse(app).success)
+  )
+    return Response.json({ error: "Invalid filter" }, { status: 400 });
+  try {
+    const args = [user, days, app];
+    const scope = `from public.messages m join public.message_targets t on t.message_id=m.id
+ where m.user_id=$1 and ${completed} and ${dateKey} between ${today}-($2::int-1) and ${today}
+ and ($3::uuid is null or t.app_id=$3)`;
+    const [registered, stats, totals, errors] = await Promise.all([
+      query(
+        "select id,name,app_icon_url icon from public.firebase_apps where user_id=$1 order by name",
+        [user],
+      ),
+      query(
+        `select ${dateKey}::text AS "day",coalesce(t.app_id::text,'removed') id,${counters}
+ from public.messages m join public.message_targets t on t.message_id=m.id ${trackingJoin}
+ where m.user_id=$1 and ${completed} and ${dateKey} between ${today}-($2::int-1) and ${today}
+ and ($3::uuid is null or t.app_id=$3) group by 1,2`,
+        args,
+      ),
+      query(
+        `select count(distinct m.id)::int campaigns, ${today}::text today ${scope}`,
+        args,
+      ),
+      query(
+        `select coalesce(left(t.error_message,150),'Unspecified error') reason,count(*)::int n ${scope}
+ and t.status='failed' group by 1 order by 2 desc limit 6`,
+        args,
+      ),
+    ]);
+    const grouped = stats.rows.map((r) => ({
+      id: r.id,
+      day: r.day,
+      ...counts(r),
+    }));
+    const list = registered.rows.map((r) => ({
+      id: r.id,
+      name: r.name,
+      icon: r.icon,
+    }));
+    if (grouped.some((r) => r.id === "removed"))
+      list.push({ id: "removed", name: "Removed apps", icon: null });
+    const apps = list.map((a) => ({
+      ...a,
+      ...sum(grouped.filter((r) => r.id === a.id)),
+    }));
+    const last = Date.parse(totals.rows[0].today + "T00:00:00Z");
+    const series = Array.from({ length: days }, (_, i) => {
+      const day = new Date(last - (days - i - 1) * 86400000)
+        .toISOString()
+        .slice(0, 10);
+      return { day, ...sum(grouped.filter((r) => r.day === day)) };
+    });
+    return Response.json(
+      {
+        campaigns: totals.rows[0].campaigns,
+        apps,
+        appCount: registered.rowCount,
+        days: series,
+        totals: sum(grouped),
+        errors: errors.rows,
+      },
+      { headers: { "Cache-Control": "private, no-store" } },
+    );
+  } catch (e) {
+    console.error(
+      "Overview query failed",
+      e instanceof Error ? e.message : "unknown",
+    );
+    return Response.json(
+      {
+        error:
+          "Could not read campaign data. Check the campaigns migration and tracking tables in Supabase.",
+      },
+      { status: 500 },
+    );
+  }
 }

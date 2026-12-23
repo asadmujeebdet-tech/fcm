@@ -1,6 +1,13 @@
 "use client";
 
-import { createContext, useContext, useEffect, useMemo, useState, type ReactNode } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 
 export type Theme = "dark" | "light";
 
@@ -19,11 +26,11 @@ function applyTheme(theme: Theme) {
 }
 
 export function ThemeProvider({ children }: { children: ReactNode }) {
-  const [theme, setThemeState] = useState<Theme>("dark");
+  const [theme, setThemeState] = useState<Theme>("light");
 
   useEffect(() => {
     const saved = localStorage.getItem("fcm-theme");
-    const next: Theme = saved === "light" ? "light" : "dark";
+    const next: Theme = saved === "dark" ? "dark" : "light";
     setThemeState(next);
     applyTheme(next);
   }, []);
@@ -34,11 +41,17 @@ export function ThemeProvider({ children }: { children: ReactNode }) {
   };
 
   const value = useMemo(
-    () => ({ theme, setTheme, toggleTheme: () => setTheme(theme === "dark" ? "light" : "dark") }),
-    [theme]
+    () => ({
+      theme,
+      setTheme,
+      toggleTheme: () => setTheme(theme === "dark" ? "light" : "dark"),
+    }),
+    [theme],
   );
 
-  return <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>;
+  return (
+    <ThemeContext.Provider value={value}>{children}</ThemeContext.Provider>
+  );
 }
 
 export function useTheme() {

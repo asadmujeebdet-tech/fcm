@@ -29,7 +29,15 @@ const blank = { title: "", body: "", image: "", link: "" };
 const zones = [
   ...new Set(["Asia/Karachi", "UTC", ...Intl.supportedValuesOf("timeZone")]),
 ];
-export function ComposeClient({ copy }: { copy?: string }) {
+export function ComposeClient({
+  copy,
+  template,
+  drafting,
+}: {
+  copy?: string;
+  template?: string;
+  drafting?: boolean;
+}) {
   const router = useRouter();
   const [apps, setApps] = useState<App[]>([]),
     [ids, select] = useState<string[]>([]),
@@ -67,6 +75,17 @@ export function ComposeClient({ copy }: { copy?: string }) {
         const active: App[] = data.apps.filter((a: App) => a.is_active);
         setApps(active);
         list(saved);
+        if (template && !previous) {
+          const t = saved.find((item: Template) => item.id === template);
+          if (!t) throw Error("Template no longer available.");
+          choose(t.id);
+          write({
+            title: t.title,
+            body: t.body,
+            image: t.image || "",
+            link: t.link || "",
+          });
+        }
         if (previous) {
           const m = previous.message;
           write({
@@ -93,7 +112,7 @@ export function ComposeClient({ copy }: { copy?: string }) {
     return () => {
       live = false;
     };
-  }, [copy]);
+  }, [copy, template]);
   const chosen = apps.filter((a) => ids.includes(a.id));
   const filtered = apps.filter((a) =>
     (a.name + " " + a.topic).toLowerCase().includes(search.toLowerCase()),
@@ -192,10 +211,10 @@ export function ComposeClient({ copy }: { copy?: string }) {
           ...request,
           idempotencyKey: key.current.id,
         });
-        router.push(later ? "/history" : "/history/" + response.messageId);
+        router.push(later ? "/scheduled" : "/history/" + response.messageId);
       } catch (e) {
         throw Error(
-          (e as Error).message + " Check History before sending again.",
+          (e as Error).message + " Check Campaigns before sending again.",
         );
       }
     });
@@ -228,8 +247,12 @@ export function ComposeClient({ copy }: { copy?: string }) {
     <div className="studio">
       <header className="studio-head">
         <div>
-          <h1>Create notification</h1>
-          <p>Send to subscribers of each selected app’s topic.</p>
+          <h1>{drafting ? "Create template" : "Create notification"}</h1>
+          <p>
+            {drafting
+              ? "Enter a title and message, then select Save template. No audience is required."
+              : "Send to subscribers of each selected app’s topic."}
+          </p>
         </div>
         <button
           className="tool"
@@ -247,7 +270,7 @@ export function ComposeClient({ copy }: { copy?: string }) {
       )}
       <div className="studio-grid">
         <fieldset disabled={!!busy} className="min-w-0 space-y-4">
-          <section className="box space-y-4">
+          <section className="box space-y-4" hidden={drafting}>
             <div className="line">
               <h2>Audience</h2>
               <small>{ids.length} selected</small>
@@ -313,7 +336,7 @@ export function ComposeClient({ copy }: { copy?: string }) {
             <div className="line">
               <h2>Notification</h2>
               <button
-                className="tool"
+                className={drafting ? "primary" : "tool"}
                 disabled={!ready}
                 onClick={() => open("Save template")}
               >
@@ -443,7 +466,7 @@ export function ComposeClient({ copy }: { copy?: string }) {
               {length.toLocaleString()} / 2,048 bytes per topic request
             </p>
           </section>
-          <section className="box space-y-4">
+          <section hidden={drafting} className="box space-y-4">
             <h2>Delivery</h2>
             <div className="switch">
               <button aria-pressed={!later} onClick={() => setLater(false)}>
@@ -553,7 +576,14 @@ export function ComposeClient({ copy }: { copy?: string }) {
               </span>
             </div>
             <div className="clock">{os ? "09:41" : "9:41"}</div>
-            <div className="text-center text-sm">Monday, December 21</div>
+            <div className="text-center text-sm">
+              {new Intl.DateTimeFormat("en-US", {
+                timeZone: "Asia/Karachi",
+                weekday: "long",
+                month: "long",
+                day: "numeric",
+              }).format(new Date())}
+            </div>
             <div className="push">
               {!os && (
                 <span className="push-icon">
@@ -598,8 +628,8 @@ export function ComposeClient({ copy }: { copy?: string }) {
             </div>
           </div>
           <p>
-            Sample lock screen for {chosen[0]?.name || "the first selected app"}
-            . Appearance varies by device.
+            Preview for {chosen[0]?.name || "the first selected app"}.
+            Appearance varies by device.
           </p>
         </aside>
       </div>

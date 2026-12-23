@@ -1,7 +1,15 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Plus, Smartphone, Trash2, Pencil, CheckCircle2, AlertCircle, X } from "lucide-react";
+import {
+  Plus,
+  Smartphone,
+  Trash2,
+  Pencil,
+  CheckCircle2,
+  AlertCircle,
+  X,
+} from "lucide-react";
 import { Card, EmptyState, Badge } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { Input, Label, Textarea } from "@/components/ui/Field";
@@ -14,7 +22,10 @@ export function AppsClient() {
   const [modalOpen, setModalOpen] = useState(false);
   const [editingApp, setEditingApp] = useState<FirebaseAppPublic | null>(null);
   const [deleteApp, setDeleteApp] = useState<FirebaseAppPublic | null>(null);
-  const [toast, setToast] = useState<{ type: "success" | "error"; message: string } | null>(null);
+  const [toast, setToast] = useState<{
+    type: "success" | "error";
+    message: string;
+  } | null>(null);
 
   function showToast(type: "success" | "error", message: string) {
     setToast({ type, message });
@@ -23,10 +34,16 @@ export function AppsClient() {
 
   async function loadApps() {
     setLoading(true);
-    const res = await fetch("/api/apps");
-    const data = await res.json();
-    setApps(data.apps ?? []);
-    setLoading(false);
+    try {
+      const res = await fetch("/api/apps");
+      const data = await res.json();
+      if (!res.ok) throw Error(data.error || "Unable to load apps");
+      setApps(data.apps ?? []);
+    } catch (e) {
+      showToast("error", (e as Error).message);
+    } finally {
+      setLoading(false);
+    }
   }
 
   useEffect(() => {
@@ -34,19 +51,30 @@ export function AppsClient() {
   }, []);
 
   async function handleToggleActive(app: FirebaseAppPublic) {
-    setApps((prev) => prev.map((a) => (a.id === app.id ? { ...a, is_active: !a.is_active } : a)));
+    setApps((prev) =>
+      prev.map((a) =>
+        a.id === app.id ? { ...a, is_active: !a.is_active } : a,
+      ),
+    );
     const res = await fetch(`/api/apps/${app.id}`, {
       method: "PATCH",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ isActive: !app.is_active }),
     });
     if (!res.ok) {
-      setApps((prev) => prev.map((a) => (a.id === app.id ? { ...a, is_active: app.is_active } : a)));
+      setApps((prev) =>
+        prev.map((a) =>
+          a.id === app.id ? { ...a, is_active: app.is_active } : a,
+        ),
+      );
       const data = await res.json().catch(() => null);
       showToast("error", data?.error ?? "Unable to update app status");
       return;
     }
-    showToast("success", `${app.name} is now ${!app.is_active ? "active" : "inactive"}`);
+    showToast(
+      "success",
+      `${app.name} is now ${!app.is_active ? "active" : "inactive"}`,
+    );
   }
 
   function handleDelete(app: FirebaseAppPublic) {
@@ -71,9 +99,9 @@ export function AppsClient() {
     <div className="app-page space-y-8">
       <div className="flex items-center justify-between">
         <div>
-          <h1 className="text-xl font-semibold text-white">Apps</h1>
+          <h1 className="text-xl font-semibold text-white">Applications</h1>
           <p className="mt-1 text-sm text-ink2">
-            Every Firebase project you can broadcast to. Credentials are encrypted at rest.
+            Manage Firebase projects and their notification topics.
           </p>
         </div>
         <Button
@@ -90,28 +118,41 @@ export function AppsClient() {
         <EmptyState
           title="No apps connected yet"
           description="Add a Firebase project's service account to start broadcasting to it. You can add as many as you manage."
-          action={<Button onClick={() => setModalOpen(true)}>Add your first app</Button>}
+          action={
+            <Button onClick={() => setModalOpen(true)}>
+              Add your first app
+            </Button>
+          }
         />
       ) : (
-        <Card className="overflow-hidden">
-          <table className="w-full table-fixed text-left text-sm">
+        <Card className="overflow-x-auto">
+          <table className="w-full min-w-[800px] table-fixed text-left text-sm">
             <thead>
               <tr className="border-b border-border text-xs text-ink2">
                 <th className="w-[24%] px-5 py-3 font-normal">App</th>
                 <th className="w-[22%] px-5 py-3 font-normal">Project ID</th>
                 <th className="w-[24%] px-5 py-3 font-normal">Topic</th>
                 <th className="w-[12%] px-5 py-3 font-normal">Status</th>
-                <th className="w-[18%] px-5 py-3 text-right font-normal">Actions</th>
+                <th className="w-[18%] px-5 py-3 text-right font-normal">
+                  Actions
+                </th>
               </tr>
             </thead>
             <tbody>
               {apps.map((app) => (
-                <tr key={app.id} className="border-b border-border last:border-0 align-top">
+                <tr
+                  key={app.id}
+                  className="border-b border-border last:border-0 align-top"
+                >
                   <td className="px-5 py-3">
                     <div className="flex items-center gap-2.5">
                       <div className="flex h-8 w-8 shrink-0 items-center justify-center overflow-hidden rounded-md bg-surface2 text-ink2">
                         {app.app_icon_url ? (
-                          <img src={app.app_icon_url} alt={app.name} className="h-full w-full object-cover" />
+                          <img
+                            src={app.app_icon_url}
+                            alt={app.name}
+                            className="h-full w-full object-cover"
+                          />
                         ) : (
                           <Smartphone size={14} />
                         )}
@@ -119,7 +160,9 @@ export function AppsClient() {
                       <span className="truncate text-white">{app.name}</span>
                     </div>
                   </td>
-                  <td className="px-5 py-3 font-mono text-xs text-ink2">{app.project_id}</td>
+                  <td className="px-5 py-3 font-mono text-xs text-ink2">
+                    {app.project_id}
+                  </td>
                   <td className="px-5 py-3">
                     <span className="block break-words font-mono text-xs text-ink2">
                       {app.topic || "(none)"}
@@ -176,14 +219,38 @@ export function AppsClient() {
           <div className="w-full max-w-sm rounded-xl border border-border bg-surface p-5 shadow-2xl">
             <div className="flex items-start justify-between gap-4">
               <div>
-                <h2 className="text-sm font-semibold text-white">Delete app?</h2>
-                <p className="mt-2 text-xs leading-5 text-ink2">Remove <span className="font-medium text-white">"{deleteApp.name}"</span>? Existing campaign results will remain. Pending sends to this app will fail.</p>
+                <h2 className="text-sm font-semibold text-white">
+                  Delete app?
+                </h2>
+                <p className="mt-2 text-xs leading-5 text-ink2">
+                  Remove{" "}
+                  <span className="font-medium text-white">
+                    "{deleteApp.name}"
+                  </span>
+                  ? Existing campaign results will remain. Pending sends to this
+                  app will fail.
+                </p>
               </div>
-              <button type="button" onClick={() => setDeleteApp(null)} className="text-ink2 transition hover:text-white" aria-label="Close delete confirmation"><X size={16} /></button>
+              <button
+                type="button"
+                onClick={() => setDeleteApp(null)}
+                className="text-ink2 transition hover:text-white"
+                aria-label="Close delete confirmation"
+              >
+                <X size={16} />
+              </button>
             </div>
             <div className="mt-5 flex justify-end gap-2">
-              <Button type="button" variant="ghost" onClick={() => setDeleteApp(null)}>Cancel</Button>
-              <Button type="button" variant="danger" onClick={confirmDelete}>Delete</Button>
+              <Button
+                type="button"
+                variant="ghost"
+                onClick={() => setDeleteApp(null)}
+              >
+                Cancel
+              </Button>
+              <Button type="button" variant="danger" onClick={confirmDelete}>
+                Delete
+              </Button>
             </div>
           </div>
         </div>
@@ -192,9 +259,22 @@ export function AppsClient() {
       {toast && (
         <div className="fixed right-5 top-5 z-[130] animate-[toast-in_.22s_ease-out]">
           <div className="flex min-w-[280px] max-w-sm items-start gap-3 rounded-xl border border-border bg-surface px-4 py-3 shadow-2xl">
-            {toast.type === "success" ? <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-wave" /> : <AlertCircle size={18} className="mt-0.5 shrink-0 text-danger" />}
-            <p className="flex-1 text-xs leading-5 text-white">{toast.message}</p>
-            <button type="button" onClick={() => setToast(null)} className="text-ink2 transition hover:text-white" aria-label="Close notification"><X size={14} /></button>
+            {toast.type === "success" ? (
+              <CheckCircle2 size={18} className="mt-0.5 shrink-0 text-wave" />
+            ) : (
+              <AlertCircle size={18} className="mt-0.5 shrink-0 text-danger" />
+            )}
+            <p className="flex-1 text-xs leading-5 text-white">
+              {toast.message}
+            </p>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              className="text-ink2 transition hover:text-white"
+              aria-label="Close notification"
+            >
+              <X size={14} />
+            </button>
           </div>
         </div>
       )}
@@ -257,7 +337,13 @@ function AppFormModal({
       : await fetch("/api/apps", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ name, topic, appIconUrl, serviceAccount, isActive }),
+          body: JSON.stringify({
+            name,
+            topic,
+            appIconUrl,
+            serviceAccount,
+            isActive,
+          }),
         });
 
     const data = await res.json();
@@ -268,15 +354,27 @@ function AppFormModal({
       return;
     }
 
-    onSaved(editingApp ? "App updated successfully" : "App created successfully");
+    onSaved(
+      editingApp ? "App updated successfully" : "App created successfully",
+    );
   }
 
   return (
-    <Modal open={open} onClose={onClose} themeAware title={editingApp ? "Edit app" : "Add a Firebase app"}>
+    <Modal
+      open={open}
+      onClose={onClose}
+      themeAware
+      title={editingApp ? "Edit app" : "Add a Firebase app"}
+    >
       <form onSubmit={handleSubmit} className="space-y-4">
         <div>
           <Label>Name</Label>
-          <Input value={name} onChange={(e) => setName(e.target.value)} placeholder="My App" required />
+          <Input
+            value={name}
+            onChange={(e) => setName(e.target.value)}
+            placeholder="My App"
+            required
+          />
         </div>
 
         <div>
@@ -292,11 +390,23 @@ function AppFormModal({
           <Label>Status</Label>
           <div className="mt-2 flex gap-3">
             <label className="flex flex-1 cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface2 px-3 py-2.5 text-xs text-white transition hover:border-wave/50">
-              <input type="radio" name="app-status" checked={isActive} onChange={() => setIsActive(true)} className="h-4 w-4 accent-[#3FD6C6]" />
+              <input
+                type="radio"
+                name="app-status"
+                checked={isActive}
+                onChange={() => setIsActive(true)}
+                className="h-4 w-4 accent-[#3FD6C6]"
+              />
               Active
             </label>
             <label className="flex flex-1 cursor-pointer items-center gap-2 rounded-lg border border-border bg-surface2 px-3 py-2.5 text-xs text-white transition hover:border-danger/50">
-              <input type="radio" name="app-status" checked={!isActive} onChange={() => setIsActive(false)} className="h-4 w-4 accent-[#FF5C68]" />
+              <input
+                type="radio"
+                name="app-status"
+                checked={!isActive}
+                onChange={() => setIsActive(false)}
+                className="h-4 w-4 accent-[#FF5C68]"
+              />
               Inactive
             </label>
           </div>
@@ -324,12 +434,13 @@ function AppFormModal({
               value={serviceAccount}
               onChange={(e) => setServiceAccount(e.target.value)}
               rows={5}
-              placeholder='Or paste the full JSON here'
+              placeholder="Or paste the full JSON here"
               className="font-mono text-xs"
               required
             />
             <p className="mt-1.5 text-xs text-ink2">
-              Copy the Firebase service account JSON from the Firebase console and paste it here.
+              Copy the Firebase service account JSON from the Firebase console
+              and paste it here.
             </p>
           </div>
         )}

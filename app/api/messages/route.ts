@@ -1,68 +1,81 @@
-import { NextRequest, NextResponse } from "next/server";
+import { NextRequest } from "next/server";
 import { query } from "@/lib/db";
 import { getCurrentUserId } from "@/lib/current-user";
 import { campaign } from "@/lib/campaign";
-import { toTotals } from "@/lib/analytics";
+import { counts } from "@/lib/engagement";
+import { trackingJoin, today, completed, dateKey } from "@/lib/engagement-sql";
+import { z } from "zod";
 export const maxDuration = 60;
 export async function GET(req: NextRequest) {
   try {
     const user = await getCurrentUserId();
     if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
-    const params = req.nextUrl.searchParams;
-    const paged = params.has("page");
-    const pageSize = Math.min(
+    const p = req.nextUrl.searchParams;
+    const size = Math.min(
       100,
-      Math.max(1, parseInt(params.get("pageSize") ?? "10", 10) || 10),
+      Math.max(1, parseInt(p.get("pageSize") || "10") || 10),
     );
-    const total = Number(
-      (
-        await query<{ count: string }>(
-          "SELECT COUNT(*) FROM public.messages where user_id=$1",
-          [user],
-        )
-      ).rows[0]?.count ?? 0,
-    );
-    const totalPages = Math.max(1, Math.ceil(total / pageSize));
+    const app = p.get("app") || null,
+      status = p.get("status") || null,
+      search = (p.get("q") || "").trim().slice(0, 150),
+      days = Number(p.get("days") || 0);
+    if (
+      (app && !z.string().uuid().safeParse(app).success) ||
+      ![0, 7, 14, 30, 90].includes(days)
+    )
+      return Response.json({ error: "Invalid filter" }, { status: 400 });
+    const args = [user, app, status, search, days];
+    const filter = `m.user_id=$1 and ($2::uuid is null or exists(select 1 from public.message_targets x where x.message_id=m.id and x.app_id=$2))
+ and ($3::text is null or m.status=$3)
+ and ($4::text='' or strpos(lower(concat_ws(' ',m.notification_title,m.notification_body)),lower($4))>0)
+ and ($5::int=0 or (${completed} and ${dateKey} between ${today}-($5::int-1) and ${today}))`;
+    const total = (
+      await query(
+        `select count(*)::int n from public.messages m where ${filter}`,
+        args,
+      )
+    ).rows[0].n;
+    const totalPages = Math.max(1, Math.ceil(total / size));
     const page = Math.min(
       totalPages,
-      Math.max(1, parseInt(params.get("page") ?? "1", 10) || 1),
+      Math.max(1, parseInt(p.get("page") || "1") || 1),
     );
-    const r = await query(
-      `
-      SELECT m.*, a.apps, a.sent, a.failed, a.delivered, a.shown, a.opened, a.dismissed
-      FROM (SELECT * FROM public.messages where user_id=$1 ORDER BY created_at DESC ${paged ? "LIMIT $2 OFFSET $3" : ""}) m
-      LEFT JOIN LATERAL (
-        SELECT COALESCE(jsonb_agg(DISTINCT jsonb_build_object(
-                 'id',COALESCE(mt.app_id,mt.id),'name',COALESCE(fa.name,mt.app_name,'Deleted app'),'app_icon_url',fa.app_icon_url
-               )) FILTER (WHERE mt.id IS NOT NULL),'[]'::jsonb) AS apps,
-               COUNT(*) FILTER (WHERE mt.status='sent') AS sent,
-               COUNT(*) FILTER (WHERE mt.status='failed') AS failed,
-               COALESCE(SUM(s.delivered_count),0) AS delivered, COALESCE(SUM(s.shown_count),0) AS shown,
-               COALESCE(SUM(s.opened_count),0) AS opened, COALESCE(SUM(s.dismissed_count),0) AS dismissed
-        FROM public.message_targets mt
-        LEFT JOIN public.firebase_apps fa ON fa.id=mt.app_id
-        LEFT JOIN public.fcm_analytics_summary s ON s.message_target_id=mt.id
-        WHERE mt.message_id=m.id
-      ) a ON true
-      ORDER BY m.created_at DESC
-    `,
-      paged ? [user, pageSize, (page - 1) * pageSize] : [user],
+    const sort =
+      status === "scheduled"
+        ? "coalesce(m.next_run_at,m.scheduled_at) asc nulls last,m.id"
+        : "coalesce(m.sent_at,m.created_at) desc,m.id";
+    const paged = p.has("page");
+    const result = await query(
+      `select m.*,a.apps,a.stats from
+ (select * from public.messages m where ${filter} order by ${sort} ${paged ? "limit $6 offset $7" : ""}) m
+ cross join lateral (
+ select coalesce(jsonb_agg(jsonb_build_object('id',coalesce(t.app_id,t.id),'name',coalesce(f.name,t.app_name,'Removed app'),'app_icon_url',f.app_icon_url) order by f.name),'[]'::jsonb) apps,
+ jsonb_build_object('sent',count(*) filter(where t.status='sent'),'failed',count(*) filter(where t.status='failed'),
+ 'delivered',sum(s.received_count),'shown',sum(s.shown_count),'opened',sum(s.opened_count),'dismissed',sum(s.dismissed_count),
+ 'matched_open',sum(paired.matched_open),'matched_dismiss',sum(paired.matched_dismiss)) stats
+ from public.message_targets t left join public.firebase_apps f on f.id=t.app_id ${trackingJoin}
+ where t.message_id=m.id and ($2::uuid is null or t.app_id=$2)
+ ) a order by ${sort}`,
+      paged ? [...args, size, (page - 1) * size] : args,
     );
-    const messages = r.rows.map(
-      ({ sent, failed, delivered, shown, opened, dismissed, ...message }) => ({
-        ...message,
-        stats: toTotals({ sent, failed, delivered, shown, opened, dismissed }),
-      }),
+    return Response.json(
+      {
+        messages: result.rows.map((m) => ({ ...m, stats: counts(m.stats) })),
+        page,
+        pageSize: size,
+        total,
+        totalPages,
+      },
+      { headers: { "Cache-Control": "private, no-store" } },
     );
-    return NextResponse.json({ messages, page, pageSize, total, totalPages });
   } catch (e) {
-    return NextResponse.json(
-      { error: e instanceof Error ? e.message : "Database error" },
+    console.error("History query", e instanceof Error ? e.message : "unknown");
+    return Response.json(
+      { error: "Unable to load campaigns. Check database migrations." },
       { status: 500 },
     );
   }
 }
-
 export async function POST(req: NextRequest) {
   const user = await getCurrentUserId();
   if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });

@@ -1,3 +1,4 @@
+import { engagementQuery } from "./ga-export";
 import { accessToken } from "./google";
 import type { FirebaseApp } from "@/types/database";
 export type ReportRow = {
@@ -26,6 +27,7 @@ export async function reports(
   app: FirebaseApp,
   label: string | null,
   runExport: boolean,
+  runEvents = false,
 ) {
   const project = app.project_id;
   if (!/^[a-z][a-z0-9-]{3,61}[a-z0-9]$/.test(project))
@@ -104,12 +106,44 @@ export async function reports(
     );
   }
   async function engagement() {
-    if (label) return;
     const info = await read<{ analyticsProperty?: { id: string } }>(
       root + "/analyticsDetails",
     );
     const id = info.analyticsProperty?.id;
     if (!id || !/^\d+$/.test(id)) return;
+    if (label) {
+      const dataset = await read<{ location: string }>(
+        bq + "/datasets/analytics_" + id,
+      );
+      sources.push("GA4 export");
+      if (!runEvents) return;
+      const result = await read<{
+        rows?: BQRow[];
+        jobComplete: boolean;
+        errors?: unknown[];
+      }>(
+        bq + "/queries",
+        engagementQuery(project, id, label, dataset.location),
+      );
+      if (!result.jobComplete || result.errors?.length)
+        throw Error("Incomplete query");
+      if (!result.rows?.length)
+        warnings.push(
+          "No matching GA4 events in the last seven daily tables. Today's export may still be pending.",
+        );
+      for (const row of result.rows ?? []) {
+        const [platform, event, value] = row.f.map((f) => f.v);
+        if (/^\d+$/.test(value))
+          rows.push({
+            source: "GA4 export",
+            scope: platform + " · 7 daily tables",
+            label,
+            metric: event,
+            value,
+          });
+      }
+      return;
+    }
     const events = [
       "notification_receive",
       "notification_open",
@@ -198,6 +232,17 @@ export async function reports(
     engagement(),
     bigquery(),
   ]);
+  if (
+    runEvents &&
+    (results[1].status === "rejected" || !sources.includes("GA4 export"))
+  )
+    warnings.push(
+      "GA4 export unavailable. Check daily tables, service account permissions and the 100 MB limit.",
+    );
+  if (label && !sources.includes("GA4 export"))
+    warnings.push(
+      "Campaign engagement requires a linked GA4 BigQuery export with label data or device events.",
+    );
   if (runExport && results[2].status === "rejected")
     warnings.push(
       "BigQuery unavailable. Check permissions, partitioning and the 100 MB query limit.",

@@ -36,7 +36,7 @@ export function Native({
     };
   }, [id, campaign]);
   if (!id) return null;
-  async function bigquery() {
+  async function bigquery(events = false) {
     if (
       !confirm(
         "Run a BigQuery report? This query may incur charges for up to 100 MB billed.",
@@ -50,7 +50,8 @@ export function Native({
         await api("/api/analytics/native", "POST", {
           id,
           campaign,
-          runExport: true,
+          runExport: !events,
+          runEvents: events,
         }),
       );
     } catch (e) {
@@ -60,7 +61,7 @@ export function Native({
     }
   }
   return (
-    <section className="studio mt-5 rounded-xl border border-ax-line p-4 space-y-3">
+    <section className="studio panel native space-y-3">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <h2>Firebase reports</h2>
         <div className="max-w-full">
@@ -80,7 +81,7 @@ export function Native({
       </div>
       <p>
         {campaign
-          ? "Only matching campaign labels are shown."
+          ? "Exact campaign label only. GA4 counts events across the linked property. Receipt does not confirm display. Each query replaces the previous provider results."
           : "Project and linked Analytics property totals can include other senders."}{" "}
         Android delivery covers eligible messages only. Provider reporting may
         be delayed.
@@ -98,8 +99,13 @@ export function Native({
                 : "No accessible reporting sources found."}
             </p>
             {data.sources.includes("BigQuery") && (
-              <button className="tool" onClick={bigquery}>
-                Query BigQuery · 7 days
+              <button className="tool" onClick={() => bigquery()}>
+                Query FCM delivery · 7 days
+              </button>
+            )}
+            {campaign && data.sources.includes("GA4 export") && (
+              <button className="tool" onClick={() => bigquery(true)}>
+                Query GA4 engagement · 7 days
               </button>
             )}
             {data.warnings.map((w) => (

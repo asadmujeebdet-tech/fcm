@@ -1,9 +1,9 @@
 "use client";
 
 import { Suspense, useState } from "react";
-import { BellRing, Eye, EyeOff } from "lucide-react";
-import { useRouter, useSearchParams } from "next/navigation";
-import { Input, Label } from "@/components/ui/Field";
+import { Eye, EyeOff } from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { Input } from "@/components/ui/Field";
 import { Button } from "@/components/ui/Button";
 
 const DEFAULT_EMAIL = process.env.NEXT_PUBLIC_EMAIL ?? "";
@@ -18,7 +18,6 @@ export default function LoginPage() {
 }
 
 function LoginForm({ defaultEmail }: { defaultEmail: string }) {
-  const router = useRouter();
   const searchParams = useSearchParams();
   const [email, setEmail] = useState(defaultEmail);
   const [password, setPassword] = useState("");
@@ -65,18 +64,20 @@ function LoginForm({ defaultEmail }: { defaultEmail: string }) {
           <div className="login-form-inner">
             <div className="login-brand">
               <div className="login-brand-icon">
-                <BellRing size={17} />
+                <img src="/icon.svg" alt="" width="40" />
               </div>
               <span>FCM Broadcast</span>
             </div>
             <div className="login-copy">
               <h1>Welcome back</h1>
-              <p>Broadcast to every app you manage, from one place.</p>
+              <p>Sign in to manage your notification campaigns.</p>
             </div>
             <form onSubmit={handleSubmit} className="login-fields">
               <div>
-                <Label>Email</Label>
+                <label htmlFor="email">Email</label>
                 <Input
+                  id="email"
+                  autoComplete="username"
                   type="email"
                   required
                   value={email}
@@ -86,9 +87,11 @@ function LoginForm({ defaultEmail }: { defaultEmail: string }) {
                 />
               </div>
               <div>
-                <Label>Password</Label>
+                <label htmlFor="password">Password</label>
                 <div className="login-password-wrap">
                   <Input
+                    id="password"
+                    autoComplete="current-password"
                     type={showPassword ? "text" : "password"}
                     required
                     value={password}
@@ -110,47 +113,9 @@ function LoginForm({ defaultEmail }: { defaultEmail: string }) {
               </div>
               {error && <p className="login-error">{error}</p>}
               <Button type="submit" disabled={loading} className="login-button">
-                {loading ? "Signing in..." : "Login"}
+                {loading ? "Signing in..." : "Sign in"}
               </Button>
             </form>
-          </div>
-        </div>
-        <div className="login-phone-panel">
-          <div className="phone-stage">
-            <div className="phone">
-              <div className="phone-screen">
-                <div className="phone-status">
-                  <span>9:41</span>
-                  <div className="dynamic-island">
-                    <i />
-                  </div>
-                  <div className="status-icons">
-                    <b>▮▮▮</b>
-                    <span>⌁</span>
-                    <em />
-                  </div>
-                </div>
-                <div className="lock-date">Tue, 23 Sep</div>
-                <div className="lock-time">9:41</div>
-                <div className="notification-card">
-                  <div className="notification-text">
-                    <div className="notification-title">
-                      <strong>New update available!</strong>
-                      <span> · Now</span>
-                    </div>
-                    <div className="notification-body">
-                      <div>Explore our latest features.</div>
-                    </div>
-                  </div>
-                  <BellRing size={22} />
-                </div>
-                <div className="lock-shortcuts">
-                  <span>▮</span>
-                  <span>●</span>
-                </div>
-                <div className="home-indicator" />
-              </div>
-            </div>
           </div>
         </div>
       </section>

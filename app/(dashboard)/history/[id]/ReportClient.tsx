@@ -1,250 +1,212 @@
 "use client";
-
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
-import { Ban, Check, Copy } from "lucide-react";
-import { Message, MessageTarget } from "@/types/database";
-import {
-  AnalyticsView,
-  AxHeader,
-  AxPanel,
-  StatusPill,
-} from "@/components/analytics/AnalyticsView";
-import {
-  type AppRow,
-  type Totals,
-  emptyTotals,
-  formatPakistanDay,
-  toTotals,
-} from "@/lib/analytics";
-
+import { useState } from "react";
+import { ArrowLeft, Copy, Check, Bell, ChevronDown } from "lucide-react";
+import type { Message, MessageTarget } from "@/types/database";
+import type { Counts, Day } from "@/lib/engagement";
+import { api } from "@/lib/client";
 import { Native } from "@/components/analytics/Native";
-type TargetRow = MessageTarget & { app_name: string | null };
-
-function CopyField({ label, value }: { label: string; value: string }) {
-  const [copied, setCopied] = useState(false);
-  async function copy() {
-    try {
-      await navigator.clipboard.writeText(value);
-      setCopied(true);
-      setTimeout(() => setCopied(false), 1400);
-    } catch {}
-  }
+import {
+  Header,
+  Sync,
+  useFeed,
+  Notice,
+  Status,
+  AppTable,
+  TrackingNote,
+  Chart,
+  Tiles,
+  dateText,
+} from "@/components/Insights";
+function Field({ label, value }: { label: string; value: string }) {
+  const [done, set] = useState(false);
   return (
-    <div className="rounded-xl border border-ax-line bg-white p-3.5">
-      <div className="mb-1.5 flex items-center justify-between gap-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wider text-ax-soft">
-          {label}
-        </span>
+    <div className="copyline">
+      <small>{label}</small>
+      <div className="between">
+        <span>{value}</span>
         <button
-          onClick={copy}
-          className={`flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-medium transition-colors ${copied ? "bg-ax-greenSoft text-ax-green" : "text-ax-muted hover:bg-ax-canvas hover:text-ax-navy"}`}
+          aria-label={"Copy " + label}
+          onClick={async () => {
+            try {
+              await navigator.clipboard.writeText(value);
+              set(true);
+              setTimeout(() => set(false), 1500);
+            } catch {
+              alert("Select and copy the text manually.");
+            }
+          }}
         >
-          {copied ? <Check size={11} /> : <Copy size={11} />}
-          {copied ? "Copied" : "Copy"}
+          {done ? <Check size={15} /> : <Copy size={15} />}
         </button>
       </div>
-      <p className="whitespace-pre-wrap break-words text-sm leading-6 text-ax-ink">
-        {value || "—"}
-      </p>
     </div>
   );
 }
-
 export function ReportClient({ id }: { id: string }) {
-  const [message, setMessage] = useState<Message | null>(null);
-  const [targets, setTargets] = useState<TargetRow[]>([]);
-  const [data, setData] = useState<{ totals: Totals; apps: AppRow[] } | null>(
-    null,
+  const [native, show] = useState(false),
+    [error, fail] = useState("");
+  const url = "/api/messages/" + encodeURIComponent(id);
+  const msg = useFeed<{ message: Message; targets: MessageTarget[] }>(
+    url,
+    15000,
   );
-  const [lastFetched, setLastFetched] = useState<Date | null>(null);
-  const [notFound, setNotFound] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-
-  const refresh = useCallback(async () => {
-    try {
-      const [m, a] = await Promise.all([
-        fetch(`/api/messages/${id}`, { cache: "no-store" }),
-        fetch(`/api/messages/${id}/analytics`, { cache: "no-store" }),
-      ]);
-      if (m.status === 404 || a.status === 404) {
-        setNotFound(true);
-        return;
-      }
-      const md = await m.json();
-      const ad = await a.json();
-      if (!m.ok) throw new Error(md?.error ?? "Failed to load campaign");
-      if (!a.ok) throw new Error(ad?.error ?? "Failed to load analytics");
-      setMessage(md.message);
-      setTargets(md.targets ?? []);
-      setData({
-        totals: toTotals(ad),
-        apps: (ad.apps ?? []).map((x: Record<string, unknown>) => ({
-          id: String(x.target_id),
-          name: String(x.app_name ?? "Deleted app"),
-          icon: (x.app_icon_url as string | null) ?? null,
-          ...toTotals(x as never),
-        })),
-      });
-      setError(null);
-      setLastFetched(new Date());
-    } catch (e) {
-      setError(e instanceof Error ? e.message : "Failed to load campaign");
+  const stats = useFeed<
+    Counts & {
+      days: Day[];
+      apps: (Counts & { target_id: string; app_name: string })[];
     }
-  }, [id]);
-
-  useEffect(() => {
-    refresh();
-  }, [refresh]);
-  useEffect(() => {
-    const t = setInterval(() => {
-      if (!document.hidden) refresh();
-    }, 3000);
-    return () => clearInterval(t);
-  }, [refresh]);
-
-  async function cancel() {
-    if (!confirm("Cancel this scheduled message?")) return;
-    const r = await fetch(`/api/messages/${id}`, { method: "DELETE" });
-    if (!r.ok) {
-      setError("Unable to cancel. The job may already be running.");
-      return;
-    }
-    refresh();
+  >(url + "/analytics", 15000);
+  const m = msg.data?.message,
+    targets = msg.data?.targets || [],
+    t = stats.data;
+  const projects = targets.flatMap((a) =>
+    a.app_id && a.status === "sent"
+      ? [{ id: a.app_id, name: a.app_name || "App" }]
+      : [],
+  );
+  function refresh() {
+    msg.refresh();
+    stats.refresh();
+    fail("");
   }
-
-  if (notFound)
-    return (
-      <AxPanel>
-        <AxHeader
-          title="Campaign Report"
-          backHref="/history"
-          lastFetched={null}
-        />
-        <div className="px-6 py-16 text-center">
-          <p className="text-sm font-medium text-ax-navy">Campaign not found</p>
-          <p className="mt-1 text-sm text-ax-muted">
-            It may have been deleted.
-          </p>
-          <Link
-            href="/history"
-            className="mt-4 inline-block text-sm font-medium text-ax-blue hover:underline"
-          >
-            Back to History
-          </Link>
-        </div>
-      </AxPanel>
-    );
-
-  const appCount = targets.length || message?.total_apps_targeted || 0;
-  const when = message
-    ? (message.sent_at ?? message.scheduled_at ?? message.created_at)
-    : null;
-  const failedTargets = targets.filter(
-    (t) => t.status === "failed" && t.error_message,
-  );
-  const cancellable =
-    message && ["draft", "scheduled"].includes(message.status);
-
+  async function cancel() {
+    if (
+      !confirm(
+        "Cancel this occurrence and any pending sends? Accepted notifications cannot be recalled.",
+      )
+    )
+      return;
+    try {
+      await api(url, "DELETE");
+      refresh();
+    } catch (e) {
+      fail((e as Error).message);
+    }
+  }
+  const zone = m?.time_zone || "Asia/Karachi";
   return (
-    <AxPanel>
-      <AxHeader
-        title="Campaign Report"
-        backHref="/history"
-        lastFetched={lastFetched}
-        actions={
-          <>
-            {message && (
-              <Link className="export-btn" href={"/compose?copy=" + id}>
-                Duplicate
-              </Link>
-            )}
-            {cancellable ? (
-              <button
-                onClick={cancel}
-                className="flex items-center gap-1.5 rounded-lg border border-ax-red/25 px-2.5 py-1.5 text-xs font-medium text-ax-red transition-colors hover:bg-ax-redSoft"
-              >
-                <Ban size={12} /> Cancel
-              </button>
-            ) : undefined}
-          </>
-        }
+    <div className="stack">
+      <Link href="/history" className="textlink">
+        <ArrowLeft size={15} />
+        Campaigns
+      </Link>
+      <Notice
+        error={error || msg.error || stats.error}
+        loading={!m || !t}
+        retry={refresh}
       />
-      {error && (
-        <p className="mx-5 mt-4 rounded-lg border border-ax-red/20 bg-ax-redSoft px-3 py-2 text-xs text-ax-red sm:mx-6">
-          {error}
-        </p>
-      )}
-      <AnalyticsView
-        loading={!data}
-        heading={
-          message?.notification_title ||
-          (message ? "Untitled broadcast" : "Loading…")
-        }
-        subheading={
-          message
-            ? `${new Date(when!).toLocaleString("en-US", { timeZone: message.time_zone || "Asia/Karachi" })} ${message.time_zone || "Asia/Karachi"} • ${appCount} App${appCount === 1 ? "" : "s"}`
-            : undefined
-        }
-        aside={message ? <StatusPill status={message.status} /> : undefined}
-        totals={data?.totals ?? emptyTotals}
-        apps={data?.apps ?? []}
-      >
-        {message && (
-          <div className="mt-5 grid gap-3 md:grid-cols-2">
-            <CopyField label="Title" value={message.notification_title ?? ""} />
-            <CopyField label="Body" value={message.notification_body ?? ""} />
-            <CopyField
-              label="Analytics label"
-              value={message.analytics_label}
-            />
-            {message.deep_link && (
-              <CopyField label="Deep link" value={message.deep_link} />
+      {m && (
+        <>
+          <Header
+            title={m.notification_title || "Untitled broadcast"}
+            subtitle={
+              dateText(
+                m.next_run_at || m.sent_at || m.scheduled_at || m.created_at,
+                zone,
+              ) +
+              " · " +
+              zone
+            }
+          >
+            <Status value={m.status} />
+            <Link className="quiet" href={"/compose?copy=" + id}>
+              <Copy size={15} />
+              Duplicate
+            </Link>
+            {["draft", "scheduled"].includes(m.status) && (
+              <button className="quiet warn" onClick={cancel}>
+                Cancel
+              </button>
             )}
-            {message.notification_image && (
-              <CopyField label="Image" value={message.notification_image} />
-            )}
-            {targets.map((t) => (
-              <CopyField
-                key={t.id}
-                label={t.app_name ?? "App"}
-                value={[
-                  t.topic_snapshot || "",
-                  t.status === "sent" ? "Accepted" : t.status,
-                  t.attempts ? t.attempts + " attempt(s)" : "",
-                  t.retry_at && message.status !== "canceled"
-                    ? "Retry after " + new Date(t.retry_at).toLocaleString()
-                    : "",
-                ]
-                  .filter(Boolean)
-                  .join(" · ")}
+            <Sync at={stats.at} refresh={refresh} />
+          </Header>
+          {t && <Tiles t={t} />}
+          <div className="split">
+            {t && <Chart days={t.days} events />}
+            <section className="panel inset">
+              <h2>Notification</h2>
+              <div className="pushcard">
+                <div className="inline">
+                  <Bell size={15} />
+                  {targets[0]?.app_name || "Preview"}
+                </div>
+                <strong>{m.notification_title}</strong>
+                <p>{m.notification_body}</p>
+                {m.notification_image &&
+                  /^https:\/\//i.test(m.notification_image) && (
+                    <img
+                      referrerPolicy="no-referrer"
+                      src={m.notification_image}
+                      alt="Notification attachment"
+                    />
+                  )}
+              </div>
+              <Field label="Analytics label" value={m.analytics_label} />
+            </section>
+          </div>
+          {t && (
+            <>
+              <TrackingNote t={t} />
+              <AppTable
+                apps={t.apps.map((a) => ({
+                  ...a,
+                  name: a.app_name,
+                  id: a.target_id,
+                }))}
               />
+            </>
+          )}
+          <section className="panel inset">
+            <h2>Delivery details</h2>
+            {targets.map((a) => (
+              <div key={a.id} className="issue">
+                <div className="between">
+                  <b>
+                    {a.app_name || "Removed app"} ·{" "}
+                    {a.topic_snapshot || "No topic saved"}
+                  </b>
+                  <Status
+                    value={
+                      m.status === "canceled" && a.status === "pending"
+                        ? "canceled"
+                        : a.status
+                    }
+                  />
+                </div>
+                <small>
+                  {a.attempts} attempts{" "}
+                  {a.retry_at &&
+                    m.status === "scheduled" &&
+                    " · Retry after " + dateText(a.retry_at, zone) + " " + zone}
+                </small>
+                {a.error_message && <p className="warn">{a.error_message}</p>}
+              </div>
             ))}
-          </div>
-        )}
-        {message && targets.some((t) => t.status === "sent") && (
-          <Native
-            campaign={id}
-            apps={targets.flatMap((t) =>
-              t.app_id && t.status === "sent"
-                ? [{ id: t.app_id, name: t.app_name || "App" }]
-                : [],
-            )}
-          />
-        )}
-        {failedTargets.length > 0 && (
-          <div className="mt-4 rounded-xl border border-ax-red/20 bg-ax-redSoft p-3.5">
-            <p className="text-xs font-semibold text-ax-red">Delivery issues</p>
-            <ul className="mt-1.5 space-y-1">
-              {failedTargets.map((t) => (
-                <li key={t.id} className="text-xs text-ax-ink">
-                  <b>{t.app_name ?? "Unknown app"}:</b> {t.error_message}
-                </li>
-              ))}
-            </ul>
-          </div>
-        )}
-      </AnalyticsView>
-    </AxPanel>
+            <details>
+              <summary>Copy message details</summary>
+              {[
+                ["Title", m.notification_title],
+                ["Message", m.notification_body],
+                ["Deep link", m.deep_link],
+                ["Image", m.notification_image],
+              ].map(([k, v]) => v && <Field key={k} label={k!} value={v} />)}
+            </details>
+          </section>
+          {projects.length > 0 && (
+            <>
+              <button
+                className="quiet self-start"
+                aria-expanded={native}
+                onClick={() => show(!native)}
+              >
+                Firebase reports <ChevronDown size={14} />
+              </button>
+              {native && <Native apps={projects} campaign={id} />}
+            </>
+          )}
+        </>
+      )}
+    </div>
   );
 }

@@ -54,14 +54,7 @@ export interface Message {
   delivery_rate: number | null;
   delivery_failed: number;
   apps?: MessageApp[];
-  stats?: {
-    sent: number;
-    failed: number;
-    delivered: number;
-    shown: number;
-    opened: number;
-    dismissed: number;
-  };
+  stats?: import("@/lib/engagement").Counts;
   created_at: string;
   updated_at: string;
 }

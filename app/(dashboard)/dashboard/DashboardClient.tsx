@@ -1,94 +1,172 @@
 "use client";
-
 import Link from "next/link";
-import { useCallback, useEffect, useState } from "react";
-import { Radio } from "lucide-react";
-import {
-  AnalyticsView,
-  AxHeader,
-  AxPanel,
-} from "@/components/analytics/AnalyticsView";
-import { type AppRow, type Totals, emptyTotals } from "@/lib/analytics";
-
-import { Trends, type Detail } from "@/components/analytics/Trends";
+import { useState } from "react";
+import { ArrowRight, CalendarClock, ArrowUpRight } from "lucide-react";
 import { Native } from "@/components/analytics/Native";
-type Overview = Detail & {
-  totals: Totals;
-  apps: AppRow[];
-  campaigns: number;
-  appCount: number;
-};
+import {
+  Chart,
+  Header,
+  Tiles,
+  TrackingNote,
+  CampaignTable,
+  AppTable,
+  Notice,
+  Sync,
+  useFeed,
+} from "@/components/Insights";
+import type { Summary } from "@/lib/engagement";
+import type { Message } from "@/types/database";
 
-export function DashboardClient() {
-  const [data, setData] = useState<Overview | null>(null);
-  const [lastFetched, setLastFetched] = useState<Date | null>(null);
-  const [error, setError] = useState<string | null>(null);
-
-  const load = useCallback(async () => {
-    try {
-      const res = await fetch("/api/analytics/overview", { cache: "no-store" });
-      const json = await res.json();
-      if (!res.ok)
-        throw new Error(json?.error ?? "Failed to load dashboard data");
-      setData(json);
-      setError(null);
-      setLastFetched(new Date());
-    } catch (e) {
-      setError(
-        e instanceof Error ? e.message : "Failed to load dashboard data",
-      );
-    }
-  }, []);
-
-  useEffect(() => {
-    load();
-  }, [load]);
-  useEffect(() => {
-    const t = setInterval(() => {
-      if (!document.hidden) load();
-    }, 20000);
-    return () => clearInterval(t);
-  }, [load]);
-
-  const n = data?.campaigns ?? 0;
-  const apps = data?.appCount ?? 0;
+function Queue({ app }: { app: string }) {
+  const q = useFeed<{ messages: Message[] }>(
+    "/api/messages?page=1&pageSize=3&status=scheduled&app=" + app,
+  );
   return (
-    <AxPanel className="dashboard-analytics">
-      <AxHeader
-        title="Dashboard"
-        lastFetched={lastFetched}
-        actions={
-          <Link
-            href="/compose"
-            className="flex items-center gap-1.5 rounded-lg bg-ax-blue px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-[#2559d4]"
-          >
-            <Radio size={13} /> New broadcast
+    <section className="panel queue">
+      <div className="between">
+        <h2>Up next</h2>
+        <Link href="/scheduled" aria-label="Open schedule">
+          <ArrowUpRight size={17} />
+        </Link>
+      </div>
+      <Notice error={q.error} loading={!q.data} retry={q.refresh} />
+      {q.data?.messages.map((m) => {
+        const d = new Date(m.next_run_at || m.scheduled_at || m.created_at),
+          timeZone = m.time_zone || "Asia/Karachi";
+        return (
+          <Link key={m.id} className="slot" href={"/history/" + m.id}>
+            <span>
+              {d.toLocaleString("en-US", { month: "short", timeZone })}
+              <b>{d.toLocaleString("en-US", { day: "2-digit", timeZone })}</b>
+            </span>
+            <div>
+              <b>{m.notification_title}</b>
+              <small>
+                {d.toLocaleTimeString("en-US", {
+                  hour: "numeric",
+                  minute: "2-digit",
+                  timeZone,
+                })}{" "}
+                · {timeZone}
+              </small>
+            </div>
           </Link>
-        }
-      />
-      {error && (
-        <p className="mx-5 mt-4 rounded-lg border border-ax-red/20 bg-ax-redSoft px-3 py-2 text-xs text-ax-red sm:mx-6">
-          {error}
-        </p>
+        );
+      })}
+      {q.data?.messages.length === 0 && (
+        <div className="noqueue">
+          <CalendarClock size={25} />
+          <b>Schedule is clear</b>
+          <Link href="/compose">
+            Plan a notification <ArrowRight size={14} />
+          </Link>
+        </div>
       )}
-      <AnalyticsView
-        loading={!data}
-        heading="All campaigns"
-        subheading={
-          data
-            ? `Cumulative • ${n} campaign${n === 1 ? "" : "s"} • ${apps} App${apps === 1 ? "" : "s"}`
-            : undefined
+    </section>
+  );
+}
+function Recent({ filters }: { filters: string }) {
+  const r = useFeed<{ messages: Message[] }>(
+    "/api/messages?page=1&pageSize=5&" + filters,
+  );
+  return (
+    <section className="panel">
+      <div className="between inset">
+        <h2>Recent campaigns</h2>
+        <Link className="textlink" href="/history">
+          View all <ArrowRight size={14} />
+        </Link>
+      </div>
+      <Notice error={r.error} loading={!r.data} retry={r.refresh} />
+      {r.data && (
+        <CampaignTable
+          rows={r.data.messages}
+          empty="No completed campaigns in this period."
+        />
+      )}
+    </section>
+  );
+}
+export function DashboardClient({
+  analytics = false,
+}: {
+  analytics?: boolean;
+}) {
+  const [days, setDays] = useState("7"),
+    [app, setApp] = useState("");
+  const filters = new URLSearchParams({ app, days }).toString();
+  const {
+    data: d,
+    at,
+    error,
+    refresh,
+  } = useFeed<Summary>("/api/analytics/overview?" + filters);
+  const visible = d?.apps.filter((a) => !app || a.id === app) || [];
+  const projects = visible.filter((a) => a.id !== "removed");
+  return (
+    <div className="stack">
+      <Header
+        title={analytics ? "Analytics" : "Overview"}
+        subtitle={
+          analytics
+            ? "Compare engagement and delivery by application."
+            : "Completed campaigns in the selected period."
         }
-        totals={data?.totals ?? emptyTotals}
-        apps={data?.apps ?? []}
       >
-        {data && (
-          <>
-            <Trends {...data} />
-            <Native apps={data.apps.filter((a) => a.id !== "removed")} />
-          </>
-        )}
-      </AnalyticsView>
-    </AxPanel>
+        <select
+          value={app}
+          aria-label="Application"
+          onChange={(e) => setApp(e.target.value)}
+        >
+          <option value="">All apps</option>
+          {d?.apps
+            .filter((a) => a.id !== "removed")
+            .map((a) => (
+              <option value={a.id} key={a.id}>
+                {a.name}
+              </option>
+            ))}
+        </select>
+        <select
+          aria-label="Date range"
+          value={days}
+          onChange={(e) => setDays(e.target.value)}
+        >
+          {[7, 14, 30, 90].map((n) => (
+            <option value={n} key={n}>
+              Last {n} days
+            </option>
+          ))}
+        </select>
+        <Sync at={at} refresh={refresh} />
+      </Header>
+      <Notice error={error} loading={!d} retry={refresh} />
+      {d && (
+        <>
+          <Tiles t={d.totals} campaigns={d.campaigns} />
+          <div className={analytics ? "" : "split"}>
+            <Chart key={filters} days={d.days} />
+            {!analytics && <Queue app={app} />}
+          </div>
+          {!analytics && <Recent filters={filters} />}
+          <TrackingNote t={d.totals} />
+          <AppTable apps={visible} />
+          {d.errors.length > 0 && (
+            <section className="panel inset">
+              <h2>Delivery issues</h2>
+              {d.errors.map((r) => (
+                <div className="issue between" key={r.reason}>
+                  <span>{r.reason}</span>
+                  <b>{r.n}</b>
+                </div>
+              ))}
+            </section>
+          )}
+          {analytics && projects.length > 0 && (
+            <Native key={app} apps={projects} />
+          )}
+        </>
+      )}
+    </div>
   );
 }

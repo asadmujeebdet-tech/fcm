@@ -1,8 +1,18 @@
-# FCM Broadcast 2.5
+# FCM Broadcast 2.6
 
-Multi-app, single-owner notification dashboard. Based on `grok-firebase-native-tracking` at `5fa9048b114a5a142aea237e723aadb3681611d9`. Built with Next.js 15, React 19, PostgreSQL, Supabase Cron and Firebase.
+Multi-app, single-owner notification dashboard. Based on `grok-firebase-native-tracking` at `a5641bc35865d663a4d6c4f0c8c735d2dbbf2e07`. Built with Next.js 15, React 19, PostgreSQL, Supabase Cron and Firebase.
 
-## Upgrade the existing branch
+## Update an existing Render deployment
+
+For the GitHub update ZIP, extract and upload the contents at the root of the existing branch. Keep the directory structure. The update archive contains changed and new files only. The full source ZIP can be used for a complete checkout. Do not upload both archives. GitHub stores an unopened ZIP as a single file.
+
+1. Verify your base branch and stage changes on a separate branch if Render automatically deploys commits. Back up the database. Keep your existing Render environment variables including DATABASE_URL, DATABASE_CA_PEM and ENCRYPTION_SECRET_KEY.
+2. Run [scripts/check-setup.sql](scripts/check-setup.sql) in Supabase SQL Editor. This read-only check should return zero missing entries. **If 2.5 is already installed and the check passes, skip the database and worker upgrade below.** There is no new migration in 2.6. If the campaigns migration was missed, use the original migration and worker from the full source or your existing branch. Do not re-run the base schema on a live installation. If tracking tables or other prerequisites are missing, reconcile your existing schema first.
+3. Deploy the updated code to the Render web service with Node 22.18+ or Node 24, build command `npm ci && npm run build` and start command `npx next start -p $PORT`. No extra runtime package is needed. Check which branch Render follows.
+4. Sign in and check Settings → Test connection, Overview, Campaigns and one existing campaign. Verify templates and scheduled notifications before sending. If anything fails, revert the code commit and investigate before resuming sends. Do not resend queued campaigns during a rollback.
+5. Read [TRACKING.md](TRACKING.md) before interpreting results. Device events, Firebase delivery and label-filtered GA4 events are separate. No live sends, private keys or database snapshots are bundled.
+
+## One-time upgrade from an older tracking installation
 
 1. Extract the ZIP. The root contains `package.json`, `app/` and `supabase/`. Upload the **contents** to the target branch or copy them into your local checkout, review the diff, commit and push. Uploading the unopened ZIP stores an archive. GitHub will not unpack it. The package excludes dependencies, build output and Supabase CLI project state. If the branch already tracks `supabase/.temp`, remove those cached files separately with `git rm -r --cached --ignore-unmatch supabase/.temp` in your checkout.
 2. Back up the database, keep the original encryption key, pause scheduled processing and wait for in-progress sends to finish. If GitHub automatically publishes your web app, stage the changes on a separate branch until the database and worker are ready.
@@ -15,7 +25,7 @@ supabase functions deploy process-scheduled-fcm --project-ref YOUR_PROJECT_REF
 
 5. Deploy the web app with Node 22.18+ or Node 24. Verify environment variables below, then resume the one-minute Cron schedule. Existing Vault secrets can stay in place. The new `cron-setup.sql` sets a 95-second HTTP timeout. For an existing job, run only the section starting with `select cron.unschedule` to update it after checking the Vault entries.
 6. n8n starts **disabled**. Set up network restrictions below before enabling the webhook. Validate with a dry run from the n8n host.
-7. Before a broadcast, test one registered device on a staging project and schedule a staging topic. Verify the worker log, History and actual receipt. A campaign may be accepted with no subscribers. A restored or rolled-back deployment must keep Cron paused until you reconcile queued messages to prevent unintended repeats.
+7. Before a broadcast, test one registered device on a staging project and schedule a staging topic. Verify the worker log, Campaigns and actual receipt. A campaign may be accepted with no subscribers. A restored or rolled-back deployment must keep Cron paused until you reconcile queued messages to prevent unintended repeats.
 
 ## Fresh Supabase installation
 
@@ -61,7 +71,7 @@ For development, place local settings in `.env.local` and run `npm run dev`. The
 - Select active apps and check their topics. The preview uses the first selected app. Android and iOS layouts are illustrative. A device test uses Firebase Admin SDK and one registration token. It sends immediately, even if the campaign is scheduled. The tool never stores a token list. It clears the test token after use, including invalid tokens.
 - Save templates by name. Replacing one requires confirmation. Duplicate a campaign from its report to copy its content and currently active apps. Review the topics again. Scheduling and idempotency keys are reset.
 - HTTPS image URLs and app links are validated. The 2,048-byte topic check includes the serialized payload. A deep link travels as `data.deep_link` and opens only if the receiving app already handles it. Platform-specific image presentation can require existing mobile support.
-- Scheduling defaults to Asia/Karachi. Each occurrence stores an absolute instant and the chosen time zone. Daily, weekly and monthly schedules preserve local wall time. Skipped dates such as February 31 are omitted. Ambiguous or nonexistent daylight saving times are rejected. Cancel individual pending occurrences in History. Canceling a retry cannot retract accepted requests.
+- Scheduling defaults to Asia/Karachi. Each occurrence stores an absolute instant and the chosen time zone. Daily, weekly and monthly schedules preserve local wall time. Skipped dates such as February 31 are omitted. Ambiguous or nonexistent daylight saving times are rejected. Cancel individual pending occurrences in Campaigns. Canceling a retry cannot retract accepted requests.
 - Limits per submission are 100 apps, 366 times and 1,000 app/time combinations. New campaign submissions share a per-owner rolling limit of 10 requests and 1,000 combinations per minute. Tests have a separate five-per-minute limit.
 - Topic sends use HTTP v1 for both the web app and Edge worker. PostgreSQL leases and row locks coordinate workers. The web handler attempts immediate sends and returns remaining work to the queue. Cron processes due work every minute. Disabled or removed apps fail without sending. App removal retains past target results.
 - HTTP 429, 500 and 503 are eligible for up to three total attempts with backoff, jitter and Retry-After. A worker that stops responding can be reclaimed after ten minutes. Interrupted attempts and transport timeouts are recorded as failures with unknown outcomes. Check Firebase before manually duplicating them. No sender can guarantee exactly-once device delivery.
@@ -91,7 +101,7 @@ Send a stable `Idempotency-Key` such as `campaign-{{$execution.id}}` per logical
 
 ## Reporting scope
 
-Dashboard totals count one terminal app-target result per campaign. The acceptance percentage uses accepted divided by accepted plus failed. Failed includes local validation, authorization and uncertain transport outcomes. Pending sends, device tests and repeated attempts are excluded. Topic acceptance gives no device count. The seven-day chart uses UTC. History provides CSV, and comparison covers the last 20 campaigns with results.
+Overview shows completed campaigns and one terminal result per app target. The acceptance percentage uses accepted divided by accepted plus failed. Failed includes local validation, authorization and uncertain transport outcomes. Pending sends, device tests and repeated attempts are excluded. Topic acceptance gives no device count. The overview offers 7, 14, 30 and 90 day UTC ranges. Campaigns provides search, status filters and a CSV export.
 
 The selected Firebase project is checked automatically with its stored account. No generated metrics are used. Missing permissions, opt-in, reporting delays or insufficient traffic can leave reports empty.
 
@@ -99,7 +109,7 @@ The selected Firebase project is checked automatically with its stored account. 
 - [Analytics Data API](https://developers.google.com/analytics/devguides/reporting/data/v1/rest/v1beta/properties/runReport) uses Firebase analyticsDetails and read access to the linked GA4 property. Existing notification events for the past seven days are property-wide. They are never assigned to a campaign by inference.
 - [BigQuery](https://cloud.google.com/bigquery/docs/reference/rest/v2/jobs/query) checks for the standard `firebase_messaging.data` export. A query runs only after confirmation, with a 100 MB billed-byte ceiling. Grant dataset read and query-job permissions if required. The report reads the latest seven UTC partitions and up to 100 event/label groups. Delivery rows require existing export support. Queries can incur charges.
 
-The legacy device event route remains available for existing clients. It is independent of provider reporting. New mobile instrumentation is unnecessary for the core dashboard.
+The dashboard reads device reports from the existing event endpoint. New client instrumentation may be needed for device engagement metrics. The optional GA4 daily export query matches the campaign label exactly. See [TRACKING.md](TRACKING.md).
 
 ## Backups and operations
 

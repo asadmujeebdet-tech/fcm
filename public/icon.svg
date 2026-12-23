@@ -1,15 +1,1 @@
-<svg width="128" height="128" viewBox="0 0 128 128" fill="none" xmlns="http://www.w3.org/2000/svg">
-<defs>
-<linearGradient id="bg" x1="14" y1="8" x2="116" y2="120" gradientUnits="userSpaceOnUse"><stop stop-color="#63E6D6"/><stop offset=".48" stop-color="#3F7DFF"/><stop offset="1" stop-color="#7C3AED"/></linearGradient>
-<linearGradient id="bell" x1="44" y1="37" x2="87" y2="91" gradientUnits="userSpaceOnUse"><stop stop-color="#FFFFFF"/><stop offset="1" stop-color="#E8F7FF"/></linearGradient>
-</defs>
-<rect width="128" height="128" rx="30" fill="#080C14"/>
-<rect x="6" y="6" width="116" height="116" rx="27" fill="url(#bg)"/>
-<circle cx="96" cy="30" r="18" fill="#fff" fill-opacity=".10"/>
-<path d="M34 58C36 45 46 35 59 33" stroke="#fff" stroke-opacity=".55" stroke-width="5" stroke-linecap="round"/>
-<path d="M28 46C34 31 47 21 62 19" stroke="#fff" stroke-opacity=".28" stroke-width="4" stroke-linecap="round"/>
-<path d="M39 76.5V60.5C39 48.6259 48.6259 39 60.5 39H67.5C79.3741 39 89 48.6259 89 60.5V76.5L95 84.5H33L39 76.5Z" fill="url(#bell)"/>
-<path d="M52 91C54.4 94.8 58.1 97 64 97C69.9 97 73.6 94.8 76 91" stroke="#fff" stroke-width="6" stroke-linecap="round"/>
-<circle cx="64" cy="58" r="5" fill="#3F7DFF"/>
-<path d="M94 77L99 82L109 69" stroke="#fff" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/>
-</svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 40 40"><rect width="40" height="40" rx="12" fill="#07594e"/><g fill="none" stroke-linecap="round" stroke-width="3.3"><path d="M10 21v4m6-10v15m6-20v15" stroke="#fff"/><path d="M28 13v5" stroke="#caff83"/></g></svg>

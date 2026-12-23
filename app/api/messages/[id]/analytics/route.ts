@@ -1,99 +1,78 @@
-import { NextRequest, NextResponse } from "next/server";
 import { query } from "@/lib/db";
 import { getCurrentUserId } from "@/lib/current-user";
-
-export const runtime = "nodejs";
-
-function rate(value: number, denominator: number) {
-  return denominator > 0
-    ? Number(((value / denominator) * 100).toFixed(2))
-    : null;
-}
+import { trackingJoin, counters } from "@/lib/engagement-sql";
+import { counts, sum, percent } from "@/lib/engagement";
+import { z } from "zod";
 
 export async function GET(
-  _req: NextRequest,
+  _: Request,
   { params }: { params: Promise<{ id: string }> },
 ) {
-  const userId = await getCurrentUserId();
-  if (!userId)
-    return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
+  const user = await getCurrentUserId();
+  if (!user) return Response.json({ error: "Unauthorized" }, { status: 401 });
+  const { id } = await params;
+  if (!z.string().uuid().safeParse(id).success)
+    return Response.json({ error: "Invalid campaign" }, { status: 400 });
   try {
-    const message = await query<{
-      id: string;
-      analytics_label: string;
-      total_apps_targeted: number;
-    }>(
-      `SELECT id,analytics_label,total_apps_targeted FROM public.messages WHERE id=$1 AND user_id=$2`,
-      [(await params).id, userId],
-    );
-    if (!message.rows[0])
-      return NextResponse.json({ error: "Not found" }, { status: 404 });
-    const rows = await query<{
-      target_id: string;
-      app_id: string | null;
-      app_name: string | null;
-      app_icon_url: string | null;
-      sent: number;
-      failed: number;
-      delivered: number;
-      received: number;
-      shown: number;
-      opened: number;
-      dismissed: number;
-      updated_at: string | null;
-    }>(
-      `SELECT mt.id AS target_id,mt.app_id,COALESCE(fa.name,mt.app_name,'Deleted app') AS app_name,fa.app_icon_url,
-     CASE WHEN mt.status='sent' THEN 1 ELSE 0 END AS sent,CASE WHEN mt.status='failed' THEN 1 ELSE 0 END AS failed,
-     COALESCE(s.delivered_count,0) AS delivered,COALESCE(s.received_count,0) AS received,
-     COALESCE(s.shown_count,0) AS shown,COALESCE(s.opened_count,0) AS opened,
-     COALESCE(s.dismissed_count,0) AS dismissed,s.updated_at
-    FROM public.message_targets mt
-    LEFT JOIN public.firebase_apps fa ON fa.id=mt.app_id
-    LEFT JOIN public.fcm_analytics_summary s ON s.message_target_id=mt.id
-    WHERE mt.message_id=$1 ORDER BY mt.created_at ASC`,
-      [(await params).id],
-    );
-    const totals = rows.rows.reduce(
-      (a, r) => ({
-        sent: a.sent + Number(r.sent),
-        failed: a.failed + Number(r.failed),
-        delivered: a.delivered + Number(r.delivered),
-        received: a.received + Number(r.received),
-        shown: a.shown + Number(r.shown),
-        opened: a.opened + Number(r.opened),
-        dismissed: a.dismissed + Number(r.dismissed),
-      }),
+    const message = (
+      await query(
+        "select analytics_label from public.messages where user_id=$1 and id=$2",
+        [user, id],
+      )
+    ).rows[0];
+    if (!message)
+      return Response.json({ error: "Campaign not found" }, { status: 404 });
+    const [targets, daily] = await Promise.all([
+      query(
+        `select t.id target_id,t.app_id,coalesce(f.name,t.app_name,'Removed app') app_name,f.app_icon_url,max(s.updated_at) updated_at,${counters}
+ from public.message_targets t left join public.firebase_apps f on f.id=t.app_id ${trackingJoin}
+ where t.message_id=$1 group by t.id,f.id order by t.created_at,t.id`,
+        [id],
+      ),
+      query(
+        `select (event_timestamp at time zone 'UTC')::date::text AS "day",
+ count(*) filter(where event_type='shown')::int shown,
+ count(*) filter(where event_type='opened')::int opened,
+ count(*) filter(where event_type='received')::int delivered,
+ count(*) filter(where event_type='dismissed')::int dismissed
+ from public.fcm_analytics_events where message_id=$1 group by 1 order by 1`,
+        [id],
+      ),
+    ]);
+    const apps = targets.rows.map((r) => ({
+      ...r,
+      ...counts(r),
+      received: Number(r.delivered),
+    }));
+    const t = sum(apps);
+    return Response.json(
       {
-        sent: 0,
-        failed: 0,
-        delivered: 0,
-        received: 0,
-        shown: 0,
-        opened: 0,
-        dismissed: 0,
+        success: true,
+        messageId: id,
+        analyticsLabel: message.analytics_label,
+        ...t,
+        received: t.delivered,
+        apps,
+        days: daily.rows.map((r) => ({ day: r.day, ...counts(r) })),
+        updatedAt: targets.rows.reduce<Date | null>(
+          (d, r) =>
+            r.updated_at && (!d || r.updated_at > d) ? r.updated_at : d,
+          null,
+        ),
+        deliveryRate: null,
+        showRate: percent(t.shown, t.delivered),
+        openRate: percent(t.matched_open, t.shown),
+        dismissRate: percent(t.matched_dismiss, t.shown),
       },
+      { headers: { "Cache-Control": "private, no-store" } },
     );
-    return NextResponse.json({
-      success: true,
-      messageId: (await params).id,
-      analyticsLabel: message.rows[0].analytics_label,
-      ...totals,
-      deliveryRate: null,
-      showRate: rate(totals.shown, totals.delivered),
-      openRate: rate(totals.opened, totals.shown),
-      dismissRate: rate(totals.dismissed, totals.shown),
-      updatedAt: rows.rows.reduce<string | null>((latest, row) => {
-        if (!row.updated_at) return latest;
-        if (!latest) return row.updated_at;
-        return new Date(row.updated_at) > new Date(latest)
-          ? row.updated_at
-          : latest;
-      }, null),
-      apps: rows.rows,
-    });
-  } catch (error) {
-    return NextResponse.json(
-      { error: error instanceof Error ? error.message : "Database error" },
+  } catch (e) {
+    console.error(
+      "Campaign analytics",
+      e instanceof Error ? e.message : "unknown",
+    );
+    return Response.json(
+      { error: "Could not load device reports. Check the tracking tables." },
       { status: 500 },
     );
   }
